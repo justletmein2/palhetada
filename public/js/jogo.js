@@ -34,7 +34,8 @@ let J = null;            // a partida em andamento
 let fase = 'inicio';
 const guardado = (k, padrao) => { try { const v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch { return padrao; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
-const escolha = guardado('ph-escolha', { musica: 'laje', dif: 'medio' });
+const escolha = guardado('ph-escolha', { musica: 'casquinha', dif: 'medio' });
+if (MUSICAS.find(m => m.id === escolha.musica && m.oculta)) escolha.musica = 'casquinha';
 escolha.instr = { ...INSTR_PADRAO, ...(escolha.instr || {}) };
 if (!DIFS[escolha.dif]) escolha.dif = 'medio';
 let atrasoMs = guardado('ph-atraso', 0);
@@ -86,7 +87,7 @@ const recorde = (m, d) => recordes[m + ':' + d] || 0;
 
 // ---------- listas de músicas e dificuldade ----------
 function desenharMusicas(el, sel, aoEscolher, dif) {
-  el.innerHTML = MUSICAS.map(m => {
+  el.innerHTML = MUSICAS.filter(m => !m.oculta || m.id === escolha.musica && false).map(m => {
     const rec = recorde(m.id, dif);
     return `<button class="musica ${m.id === sel ? 'on' : ''}" data-id="${m.id}" ${aoEscolher ? '' : 'disabled'}>
       <span class="em" style="background:${m.cor}33">${m.capa ? `<img src="${esc(m.capa)}" alt="">` : m.emoji}</span>
@@ -103,12 +104,12 @@ function desenharDifs(el, sel, aoEscolher) {
 function desenharInstr(el, cfg, aoMudar) {
   const pode = !!aoMudar;
   el.innerHTML = `<label class="trocaInstr"><input type="checkbox" ${cfg.troca ? 'checked' : ''} ${pode ? '' : 'disabled'}><span>Trocar de instrumento durante a música</span></label>
-    <div class="chipsInstr">${Object.entries(INSTRUMENTOS).map(([k, v]) => `<button type="button" data-k="${k}" class="${cfg.troca && cfg[k] !== false ? 'on' : ''}" ${pode && cfg.troca ? '' : 'disabled'} aria-pressed="${cfg.troca && cfg[k] !== false}">${v.emoji} ${v.nome}</button>`).join('')}</div>`;
+    <div class="chipsInstr">${Object.entries(INSTRUMENTOS).filter(([k, v]) => !v.oculto).map(([k, v]) => `<button type="button" data-k="${k}" class="${cfg.troca && cfg[k] !== false ? 'on' : ''}" ${pode && cfg.troca ? '' : 'disabled'} aria-pressed="${cfg.troca && cfg[k] !== false}">${v.emoji} ${v.nome}</button>`).join('')}</div>`;
   if (!pode) return;
   el.querySelector('input').onchange = e => aoMudar({ ...cfg, troca: e.target.checked });
   el.querySelectorAll('.chipsInstr button').forEach(b => b.onclick = () => {
     const novo = { ...cfg, [b.dataset.k]: cfg[b.dataset.k] === false };
-    if (!Object.keys(INSTRUMENTOS).some(k => novo[k] !== false)) { toast('Deixe pelo menos um instrumento ligado 🙂'); return; }
+    if (!Object.keys(INSTRUMENTOS).some(k => novo[k] !== false && !INSTRUMENTOS[k].oculto)) { toast('Deixe pelo menos um instrumento ligado 🙂'); return; }
     aoMudar(novo);
   });
 }

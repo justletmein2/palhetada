@@ -7,15 +7,28 @@ SR = 22050
 HOP = 256
 
 SONGS = {
-  'blues': dict(nome='Blues da Casquinha', emoji='🍦', cor='#3aa0ff', desc='Blues sobre a casquinha que caiu no chão', inst='guitar', nomeInst='Guitarra',
-                partes=[(0,'guitarra'),(24,'bateria'),(50,'sabre'),(78,'guitarra'),(138,'bateria'),(156,'sabre'),(182,'guitarra')], denso=1.0),
+  'blues': dict(nome='Blues da Casquinha', emoji='🍦', cor='#3aa0ff', desc='Blues sobre a casquinha que caiu no chão', inst='guitar', nomeInst='Guitarra', piano=True,
+                partes=[(0,'guitarra'),(24,'teclado'),(50,'sabre'),(78,'guitarra'),(138,'teclado'),(156,'sabre'),(182,'guitarra')], denso=1.0),
   'chiko': dict(nome='Chikorita na Garra', emoji='🌿', cor='#2fdc6b', desc='Metal árabe com dubstep: a saga da máquina de garra', inst='guitar', nomeInst='Guitarra',
-                partes=[(0,'guitarra'),(52,'sabre'),(72,'guitarra'),(124,'bateria'),(166,'guitarra'),(187,'sabre'),(228,'bateria'),(252,'guitarra')], denso=1.0, gapG=0.15),
-  'dracula': dict(nome='Drácula, o Morceguinho', emoji='🦇', cor='#b46bff', desc='O morcego que invadiu a festa de Halloween', inst='guitar', nomeInst='Guitarra',
-                partes=[(0,'guitarra'),(20,'bateria'),(48,'guitarra'),(108,'sabre'),(132,'guitarra'),(152,'bateria')], denso=1.0),
+                partes=[(0,'guitarra'),(52,'sabre'),(72,'guitarra'),(187,'sabre'),(228,'guitarra')], denso=1.0, gapG=0.15),
+  'dracula': dict(nome='Drácula, o Morceguinho', emoji='🦇', cor='#b46bff', desc='O morcego que invadiu a festa de Halloween', inst='guitar', nomeInst='Guitarra', piano=True,
+                partes=[(0,'guitarra'),(12,'teclado'),(20,'guitarra'),(108,'sabre'),(132,'guitarra')], denso=1.0),
   'forro': dict(nome='Forró Arretado', emoji='🪗', cor='#ffb800', desc='Sanfona endiabrada. Difícil de verdade!', inst='sanfona', nomeInst='Sanfona',
-                partes=[(0,'guitarra'),(34,'bateria'),(56,'guitarra'),(80,'sabre'),(96,'guitarra'),(130,'bateria'),(148,'guitarra')], denso=1.6, gapG=0.085, fonte='raw/forro_lead.wav', poliAcorde=99, acordeForca=88),
+                partes=[(0,'guitarra'),(80,'sabre'),(96,'guitarra')], denso=1.6, gapG=0.085, fonte='raw/forro_lead.wav', poliAcorde=99, acordeForca=88),
+  # músicas que vieram só com a mistura: guitarra = "other" do Spleeter, piano = "piano" do Spleeter
+  'pipoca': dict(nome='Pipoca Atômica (Remix)', emoji='🍿', cor='#ff6b3d', desc='Remix explosivo, com piano no começo', mix=True, nomeInst='Guitarra', piano=True,
+                partes=[(0,'teclado'),(12,'guitarra'),(96,'sabre'),(116,'guitarra'),(164,'teclado'),(172,'guitarra')], denso=1.0, gapG=0.15),
+  'jeff': dict(nome='Jeff, Cadê os Vídeos', emoji='📼', cor='#ff3d7f', desc='Metal melódico + hard rock + phonk', mix=True, nomeInst='Guitarra', piano=True,
+                partes=[(0,'guitarra'),(84,'sabre'),(104,'guitarra'),(160,'teclado'),(172,'guitarra')], denso=1.0, gapG=0.15),
 }
+
+def caminhos(sid):
+    S = SONGS[sid]
+    if S.get('mix'):
+        return dict(mix=f'raw/{sid}_mix.wav', guitarra=f'sep/{sid}_mix/other.wav', bateria=f'sep/{sid}_mix/drums.wav',
+                    piano=f'sep/{sid}_mix/piano.wav' if S.get('piano') else None)
+    return dict(mix=f'raw/{sid}_mix.mp3', guitarra=f'raw/{sid}_{S["inst"]}.mp3', bateria=f'raw/{sid}_drums.mp3',
+                piano=f'sep/{sid}_fundo/piano.wav' if S.get('piano') else None)
 
 def load(path, sr=SR):
     return librosa.load(path, sr=sr, mono=True)[0]
@@ -327,56 +340,68 @@ def montar_sabre(D, beats, dif, denso):
     return out
 
 # ---------------- áudio ----------------
-def exportar_audio(sid, inst, pasta):
+def exportar_audio(sid, pasta):
     import librosa as L
-    mix, _ = L.load(f'raw/{sid}_mix.mp3', sr=44100, mono=False)
-    gu, _ = L.load(f'raw/{sid}_{inst}.mp3', sr=44100, mono=False)
-    dr, _ = L.load(f'raw/{sid}_drums.mp3', sr=44100, mono=False)
-    n = min(mix.shape[1], gu.shape[1], dr.shape[1])
-    fundo = mix[:, :n] - gu[:, :n] - dr[:, :n]
-    for nome, x, kb in [('fundo', fundo, 128), ('guitarra', gu[:, :n], 96), ('bateria', dr[:, :n], 96)]:
+    S, C = SONGS[sid], caminhos(sid)
+    ld = lambda p: L.load(p, sr=44100, mono=False)[0]
+    mix, gu, dr = ld(C['mix']), ld(C['guitarra']), ld(C['bateria'])
+    pi = ld(C['piano']) if C['piano'] else None
+    arr = [x for x in (mix, gu, dr, pi) if x is not None]
+    n = min(x.shape[1] for x in arr)
+    fundo = mix[:, :n] - gu[:, :n] - (pi[:, :n] if pi is not None else 0)
+    faixas = [('guitarra', gu[:, :n], 96)]
+    if not S.get('mix'):   # nas do Suno a bateria tem faixa própria
+        fundo = fundo - dr[:, :n]; faixas.append(('bateria', dr[:, :n], 96))
+    if pi is not None: faixas.append(('teclado', pi[:, :n], 96))
+    faixas.insert(0, ('fundo', fundo, 128))
+    for nome, x, kb in faixas:
         wav = f'/tmp/{sid}_{nome}.wav'
         sf.write(wav, x.T, 44100)
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', wav, '-b:a', f'{kb}k', '-ar', '44100', os.path.join(pasta, nome + '.mp3')], check=True)
         os.remove(wav)
+    return [f[0] for f in faixas]
+
+def notas_instrumento(sid, nome, y, beats, gap, acorde, acordePct=None):
+    import guit, pickle
+    cachep = f'/tmp/{sid}_{nome}.pkl'
+    if os.path.exists(cachep): A = pickle.load(open(cachep, 'rb'))[0]
+    else:
+        A = guit.analisar(y); pickle.dump((A, None), open(cachep, 'wb'))
+    E = guit.segmentar_palhetadas(A, y, 0.18)
+    g16 = grade(beats, 4); g8 = grade(beats, 2)
+    if acordePct and E:   # acentos mais fortes também viram acorde (forró)
+        corte = np.percentile([e['forca'] for e in E], acordePct); base = acorde
+        acorde = lambda e: base(e) or e['forca'] >= corte
+    gd = guit.finalizar(guit.afinar(guit.montar(E, g16, 'dificil', acorde), gap))
+    return {'dificil': gd, 'medio': guit.simplificar(gd, 'medio', g8, beats), 'facil': guit.simplificar(gd, 'facil', g8, beats)}
 
 def main(sid, so_mapa=False):
-    S = SONGS[sid]
+    S, C = SONGS[sid], caminhos(sid)
     pasta = os.path.join('out', sid); os.makedirs(pasta, exist_ok=True)
-    mix = load(f'raw/{sid}_mix.mp3')
-    gu = load(f'raw/{sid}_{S["inst"]}.mp3')
-    dr = load(f'raw/{sid}_drums.mp3')
+    mix, gu, dr = load(C['mix']), load(C['guitarra']), load(C['bateria'])
     n = min(len(mix), len(gu), len(dr)); mix, gu, dr = mix[:n], gu[:n], dr[:n]
     dur = len(mix) / SR
     tempo, bf = librosa.beat.beat_track(y=dr + 0.3 * mix, sr=SR, hop_length=HOP, units='time', tightness=200)
     beats = np.asarray(bf, float)
     print(sid, 'bpm', tempo, 'batidas', len(beats))
-    import guit, pickle
-    cachep = f'/tmp/{sid}_guit.pkl'
-    if os.path.exists(cachep): A, E = pickle.load(open(cachep, 'rb'))
-    else:
-        yg = load(S['fonte']) if S.get('fonte') else gu
-        A = guit.analisar(yg); pickle.dump((A, None), open(cachep, 'wb'))
     yg = load(S['fonte']) if S.get('fonte') else gu
-    E = guit.segmentar_palhetadas(A, yg, S.get('deltaP', 0.18))
-    g16 = grade(beats, 4); g8 = grade(beats, 2)
-    fcorte = np.percentile([e['forca'] for e in E], S['acordeForca']) if S.get('acordeForca') else 1e9
-    gd = guit.finalizar(guit.afinar(guit.montar(E, g16, 'dificil', lambda e: (e['poli'] >= S.get('poliAcorde', 3) and e['voz'] < 0.3) or e['forca'] >= fcorte), S.get('gapG', 0.1)))
-    GUIT = {'dificil': gd, 'medio': guit.simplificar(gd, 'medio', g8, beats), 'facil': guit.simplificar(gd, 'facil', g8, beats)}
+    GUIT = notas_instrumento(sid, 'guit', yg, beats, S.get('gapG', 0.1),
+                             lambda e: e['poli'] >= S.get('poliAcorde', 3) and e['voz'] < 0.3, S.get('acordeForca'))
+    TEC = notas_instrumento(sid, 'piano', load(C['piano'])[:n], beats, 0.12, lambda e: e['poli'] >= 3) if C['piano'] else {d: [] for d in ('facil', 'medio', 'dificil')}
     D = notas_bateria(dr, beats)
-    # partes: começo de cada parte encaixa na batida mais perto
     partes = [dict(t=round(float(encaixa(t, beats, 9)[0]) if t > 0 else 0.0, 3), instr=i) for t, i in S['partes']]
     notas = {}
     for dif in ('facil', 'medio', 'dificil'):
-        notas[dif] = dict(guitarra=GUIT[dif], bateria=montar_bateria(D, beats, dif, S['denso']),
+        notas[dif] = dict(guitarra=GUIT[dif], teclado=TEC[dif], bateria=montar_bateria(D, beats, dif, S['denso']),
                           sabre=montar_sabre(D, beats, dif, S['denso']))
         print(' ', dif, {k: len(v) for k, v in notas[dif].items()})
-    mapa = dict(v=2, id=sid, nome=S['nome'], emoji=S['emoji'], cor=S['cor'], desc=S['desc'], nomeGuitarra=S['nomeInst'],
+    faixas = ['fundo', 'guitarra'] + ([] if S.get('mix') else ['bateria']) + (['teclado'] if C['piano'] else [])
+    mapa = dict(v=2, id=sid, nome=S['nome'], emoji=S['emoji'], cor=S['cor'], desc=S['desc'], nomeGuitarra=S['nomeInst'], faixas=faixas,
                 duracao=round(dur, 2), batidas=[round(float(b), 3) for b in beats], partes=partes, notas=notas)
     with open(os.path.join(pasta, 'mapa.json'), 'w') as f:
         json.dump(mapa, f, separators=(',', ':'), ensure_ascii=False)
     if not so_mapa:
-        exportar_audio(sid, S['inst'], pasta)
+        assert exportar_audio(sid, pasta) == faixas
 
 if __name__ == '__main__':
     main(sys.argv[1], '--mapa' in sys.argv)

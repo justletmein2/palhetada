@@ -19,9 +19,13 @@ const SUNO = [
   { id: 'chikorita', pasta: 'faixas/chiko/', nome: 'Chikorita na Garra', emoji: '🌿', cor: '#2fdc6b', desc: 'Metal árabe + dubstep: a saga da máquina de garra' },
   { id: 'dracula', pasta: 'faixas/dracula/', nome: 'Drácula, o Morceguinho', emoji: '🦇', cor: '#b46bff', desc: 'O morcego que invadiu a festa de Halloween' },
   { id: 'arretado', pasta: 'faixas/forro/', nome: 'Forró Arretado', emoji: '🪗', cor: '#ffb800', desc: 'Sanfona endiabrada. No difícil, é difícil MESMO' },
+  { id: 'pipoca', pasta: 'faixas/pipoca/', nome: 'Pipoca Atômica (Remix)', emoji: '🍿', cor: '#ff6b3d', desc: 'Remix explosivo, com piano no começo' },
+  { id: 'jeff', pasta: 'faixas/jeff/', nome: 'Jeff, Cadê os Vídeos', emoji: '📼', cor: '#ff3d7f', desc: 'Metal melódico + hard rock + phonk' },
 ];
+// as 4 músicas sintetizadas ficam escondidas por enquanto (o código continua aqui)
+for (const m of MUSICAS) m.oculta = true;
 MUSICAS.unshift(...SUNO.map(s => ({ ...s, estilo: 'audio', arquivo: { pasta: s.pasta } })));
-export const musicaPorId = id => MUSICAS.find(m => m.id === id) || MUSICAS[0];
+export const musicaPorId = id => MUSICAS.find(m => m.id === id) || MUSICAS.find(m => !m.oculta) || MUSICAS[0];
 
 // ---------- músicas de arquivo (custom songs convertidas) ----------
 // Ficam FORA do repositório público. A lista vem de musicas/lista.json (só na prévia de teste)
@@ -44,12 +48,14 @@ export function carregar(ac, m, aoAvancar) {
   if (!m.arquivo) return Promise.resolve();
   if (!cache[m.id]) cache[m.id] = (async () => {
     if (m.arquivo.pasta) {   // faixas separadas: mapa + 3 áudios
-      const P = m.arquivo.pasta, nomes = ['fundo', 'guitarra', 'bateria'];
+      const P = m.arquivo.pasta;
+      const mapa = await fetch(P + 'mapa.json').then(r => { if (!r.ok) throw new Error('mapa'); return r.json(); });
+      const nomes = mapa.faixas || ['fundo', 'guitarra', 'bateria'];
       let prontos = 0;
       const baixar = n => fetch(P + n + '.mp3').then(r => { if (!r.ok) throw new Error(n); return r.arrayBuffer(); })
         .then(b => new Promise((ok, erro) => ac.decodeAudioData(b, ok, erro)))
         .then(buf => { prontos++; if (aoAvancar) aoAvancar(prontos / nomes.length); return buf; });
-      const [mapa, ...bufs] = await Promise.all([fetch(P + 'mapa.json').then(r => { if (!r.ok) throw new Error('mapa'); return r.json(); }), ...nomes.map(baixar)]);
+      const bufs = await Promise.all(nomes.map(baixar));
       const buffers = {}; nomes.forEach((n, i) => { buffers[n] = bufs[i]; });
       cache[m.id] = { mapa, buffer: buffers.fundo, buffers };
       return cache[m.id];
@@ -153,11 +159,11 @@ export function compor(m) {
 }
 
 // ---------- troca de instrumento ----------
-export const INSTRUMENTOS = { guitarra: { nome: 'Guitarra', emoji: '🎸' }, bateria: { nome: 'Bateria', emoji: '🥁' }, teclado: { nome: 'Teclado', emoji: '🎹' }, sabre: { nome: 'Sabre', emoji: '⚔️' } };
+export const INSTRUMENTOS = { guitarra: { nome: 'Guitarra', emoji: '🎸' }, bateria: { nome: 'Bateria', emoji: '🥁', oculto: true /* desligada por enquanto: difícil demais, vamos refinar */ }, teclado: { nome: 'Teclado', emoji: '🎹' }, sabre: { nome: 'Sabre', emoji: '⚔️' } };
 export const INSTR_PADRAO = { troca: false, guitarra: true, bateria: true, teclado: true, sabre: true };
 export function ligados(op) {
   if (!op || !op.troca) return ['guitarra'];
-  const l = Object.keys(INSTRUMENTOS).filter(i => op[i] !== false);
+  const l = Object.keys(INSTRUMENTOS).filter(i => op[i] !== false && !INSTRUMENTOS[i].oculto);
   return l.length ? l : ['guitarra'];
 }
 // cada parte da música tem um instrumento "natural"; se ele estiver desligado, entra outro
@@ -215,15 +221,18 @@ function notasTeclado(m, comp, sec, dif, frase) {
 
 // músicas com faixas separadas: cada parte tem um instrumento (guitarra, bateria ou caixinhas do sabre)
 function partituraFaixas(mapa, dif, op) {
-  const L = ligados(op).filter(i => i !== 'teclado');
+  const L = ligados(op).filter(i => i !== 'bateria');
   const troca = !!(op && op.troca);
-  const ALT = { guitarra: ['bateria', 'sabre'], bateria: ['guitarra', 'sabre'], sabre: ['guitarra', 'bateria'] };
+  const ALT = { guitarra: ['teclado', 'sabre'], bateria: ['guitarra', 'teclado', 'sabre'], teclado: ['guitarra', 'sabre'], sabre: ['guitarra', 'teclado'] };
   const qual = i => L.includes(i) ? i : (ALT[i].find(x => L.includes(x)) || 'guitarra');
   const partes = troca ? mapa.partes : [{ t: 0, instr: 'guitarra' }];
   const trocas = [];
   partes.forEach(p => { const i = qual(p.instr); if (!trocas.length || trocas[trocas.length - 1].instr !== i) trocas.push({ t: p.t, instr: i }); });
   trocas[0].t = 0;
   const N = mapa.notas[dif], bat = mapa.batidas, notas = [];
+  // parte de um instrumento que essa música não tem (ex.: teclado sem piano) vira guitarra
+  trocas.forEach(p => { if (!N[p.instr] || !N[p.instr].length) p.instr = 'guitarra'; });
+  for (let k = trocas.length - 1; k > 0; k--) if (trocas[k].instr === trocas[k - 1].instr) trocas.splice(k, 1);
   trocas.forEach((p, k) => {
     const fimParte = k + 1 < trocas.length ? trocas[k + 1].t : Infinity;
     for (const n of N[p.instr]) {
@@ -559,7 +568,7 @@ export class BandaFaixas {
     this.saida = ac.createGain(); this.saida.gain.value = 1; this.saida.connect(ac.destination);
     this.g = {}; this.fontes = [];
     const agora = ac.currentTime;
-    for (const k of ['fundo', 'guitarra', 'bateria']) {
+    for (const k of Object.keys(c.buffers)) {
       const gn = ac.createGain(); gn.gain.value = 1; gn.connect(this.saida);
       const s = ac.createBufferSource(); s.buffer = c.buffers[k]; s.connect(gn);
       if (t0 >= agora) s.start(t0); else s.start(agora, agora - t0);   // quem entrou atrasado começa do meio
@@ -574,7 +583,7 @@ export class BandaFaixas {
   abafa(k) { if (this.g[k]) this.g[k].gain.setTargetAtTime(0.1, this.ac.currentTime, 0.04); }
   solo() { this.volta('guitarra'); return () => {}; }
   tambor() { this.volta('bateria'); return () => {}; }
-  piano() { return () => {}; }
+  piano() { this.volta('teclado'); return () => {}; }
   corte(lado) {   // "vush" do sabre
     const ac = this.ac, t = ac.currentTime, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
     s.buffer = bufRuido(ac); f.type = 'bandpass'; f.Q.value = 2;

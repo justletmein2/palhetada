@@ -50,6 +50,14 @@
 
 ## Músicas do Suno (faixas separadas)
 
+- (nov/2026) As 4 músicas sintetizadas estão ESCONDIDAS (`m.oculta`) e a BATERIA está desligada em tudo
+  (`INSTRUMENTOS.bateria.oculto`) até refinarmos. A troca de instrumento usa guitarra, teclado (piano) e sabre.
+- Teclado nas músicas do Suno: notas tiradas da faixa de piano (Spleeter 5 stems, rodado aqui num Python 3.10 em
+  /home/claude/venv310; modelo baixado do GitHub do Spleeter). Só tem parte de teclado onde a música tem piano de verdade
+  (Blues, Drácula no comecinho, Pipoca e Jeff); nas outras, parte de teclado vira guitarra.
+- Músicas que vieram só com a mistura (Pipoca Atômica, Jeff): guitarra = "other" do Spleeter, piano = "piano";
+  `mapa.faixas` lista os áudios de cada música (o jogo baixa só esses).
+
 - Ficam em `public/faixas/<pasta>/`: `fundo.mp3` (música sem guitarra e sem bateria), `guitarra.mp3`, `bateria.mp3`
   e `mapa.json` (v2: `batidas`, `partes` [{t, instr}], `notas[dif][guitarra|bateria|sabre]`). A lista fica em `SUNO` (musica.js).
 - São do Lucas (feitas no Suno Pro dele), por isso podem ficar no repositório público.
