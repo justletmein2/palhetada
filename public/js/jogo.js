@@ -251,6 +251,7 @@ function quebrarCombo() {
   if (J.combo >= 15) falar('Perdeu o combo! 😱', 1500);
   else if (J.errosSeguidos === 4 || J.errosSeguidos === 9) falar(RECLAMA[Math.floor(Math.random() * RECLAMA.length)], 1800);
   J.combo = 0;
+  if (J.energia > 0) J.energia = 0;   // perdeu o combo: perde a energia guardada (o botão some)
 }
 function soltarEnergia() {
   if (!J || J.dobro || J.energia < 0.5) return;
@@ -389,7 +390,7 @@ const FONTE = '"Nunito", system-ui, -apple-system, sans-serif';
 // perspectiva da pista: z = 0 na linha de tocar, z = 1 lá no fundo (onde fica o palco)
 const K = 1.8;
 function geo() {
-  const hitY = H - Math.max(96, H * 0.15), topoY = H * 0.3;
+  const hitY = H - Math.max(112, H * 0.17), topoY = H * 0.3;   // espaço embaixo pro botão ⚡
   const s1 = 1 / (1 + K), vY = (topoY - hitY * s1) / (1 - s1);
   const larg = Math.min(W * 0.94, 480);
   return { hitY, vY, topoY, larg, cx: W / 2 };
@@ -1253,7 +1254,8 @@ addEventListener('keydown', e => {
   if (tela && !$(principal[tela]).hidden) { e.preventDefault(); $(principal[tela]).click(); }
 });
 addEventListener('keyup', e => { const tr = TECLAS[e.key.toLowerCase()]; if (tr != null) soltar(tr); });
-$('btnEnergia').onclick = () => soltarEnergia();
+// pointerdown (e não click): durante o jogo os toques rápidos bloqueiam o "click" do navegador
+$('btnEnergia').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); soltarEnergia(); });
 
 // ======================= fim da música =======================
 function estrelasDe(pct) { return pct >= 0.95 ? 5 : pct >= 0.85 ? 4 : pct >= 0.7 ? 3 : pct >= 0.5 ? 2 : 1; }
