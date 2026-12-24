@@ -1,7 +1,7 @@
 // Músicas extras: só aparecem pra quem digitou a senha (quem confere é o Firebase).
 // Cada celular baixa cada música uma vez e guarda (IndexedDB), pra não gastar internet nem a cota grátis.
 import * as rede from './rede.js';
-import { MUSICAS } from './musica.js';
+import { MUSICAS } from './musica.js?v=3';
 
 const BANCO = 'palhetada-musicas', LOJA = 'musicas';
 function abrir() {

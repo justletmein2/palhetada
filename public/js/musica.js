@@ -17,10 +17,10 @@ export const MUSICAS = [
 const SUNO = [
   { id: 'casquinha', pasta: 'faixas/blues/', nome: 'Blues da Casquinha', emoji: '🍦', cor: '#3aa0ff', desc: 'Blues sobre a casquinha que caiu no chão' },
   { id: 'chikorita', pasta: 'faixas/chiko/', nome: 'Chikorita na Garra', emoji: '🌿', cor: '#2fdc6b', desc: 'Metal árabe + dubstep: a saga da máquina de garra' },
-  { id: 'dracula', pasta: 'faixas/dracula/', nome: 'Drácula, o Morceguinho', emoji: '🦇', cor: '#b46bff', desc: 'O morcego que invadiu a festa de Halloween' },
+  { id: 'dracula', pasta: 'faixas/dracula/', nome: 'Drácula, o Morceguinho', emoji: '🦇', cor: '#ff8a3d', desc: 'O morcego que invadiu a festa de Halloween' },
   { id: 'arretado', pasta: 'faixas/forro/', nome: 'Forró Arretado', emoji: '🪗', cor: '#ffb800', desc: 'Sanfona endiabrada. No difícil, é difícil MESMO' },
-  { id: 'pipoca', pasta: 'faixas/pipoca/', nome: 'Pipoca Atômica (Remix)', emoji: '🍿', cor: '#ff6b3d', desc: 'Remix explosivo, com piano no começo' },
-  { id: 'jeff', pasta: 'faixas/jeff/', nome: 'Jeff, Cadê os Vídeos', emoji: '📼', cor: '#ff3d7f', desc: 'Metal melódico + hard rock + phonk' },
+  { id: 'pipoca', pasta: 'faixas/pipoca/', nome: 'Pipoca Atômica (Remix)', emoji: '🍿', cor: '#ff6b3d', desc: 'Remix explosivo com cheirinho de manteiga' },
+  { id: 'jeff', pasta: 'faixas/jeff/', nome: 'Jeff, Cadê os Vídeos', emoji: '📼', cor: '#35c5e0', desc: 'Metal melódico + hard rock + phonk' },
 ];
 // as 4 músicas sintetizadas ficam escondidas por enquanto (o código continua aqui)
 for (const m of MUSICAS) m.oculta = true;
@@ -30,7 +30,10 @@ export const musicaPorId = id => MUSICAS.find(m => m.id === id) || MUSICAS.find(
 // ---------- músicas de arquivo (custom songs convertidas) ----------
 // Ficam FORA do repositório público. A lista vem de musicas/lista.json (só na prévia de teste)
 // e, mais pra frente, da parte trancada por senha do Firebase.
+// Só a ÚLTIMA música pedida fica aberta na memória: cada uma ocupa uns 200 MB depois de aberta
+// e guardar várias travava celular mais simples. (O arquivo baixado continua no cache do navegador.)
 const cache = {};
+const VERSAO = '?v=3';   // mudou mapa ou áudio? Suba esse número, senão o celular usa o arquivo velho
 export async function carregarLista(base = 'musicas/') {
   try {
     const r = await fetch(base + 'lista.json', { cache: 'no-cache' });
@@ -43,22 +46,24 @@ export async function carregarLista(base = 'musicas/') {
     return lista;
   } catch { return []; }
 }
+// se nesse meio-tempo pediram outra música, essa aqui já não precisa ficar guardada
+function guardar(m, c) { if (cache[m.id]) cache[m.id] = c; return c; }
 export const carregada = m => !m.arquivo || !!(cache[m.id] && cache[m.id].buffer);
 export function carregar(ac, m, aoAvancar) {
   if (!m.arquivo) return Promise.resolve();
+  for (const k of Object.keys(cache)) if (k !== m.id) delete cache[k];
   if (!cache[m.id]) cache[m.id] = (async () => {
     if (m.arquivo.pasta) {   // faixas separadas: mapa + 3 áudios
       const P = m.arquivo.pasta;
-      const mapa = await fetch(P + 'mapa.json').then(r => { if (!r.ok) throw new Error('mapa'); return r.json(); });
+      const mapa = await fetch(P + 'mapa.json' + VERSAO).then(r => { if (!r.ok) throw new Error('mapa'); return r.json(); });
       const nomes = mapa.faixas || ['fundo', 'guitarra', 'bateria'];
       let prontos = 0;
-      const baixar = n => fetch(P + n + '.mp3').then(r => { if (!r.ok) throw new Error(n); return r.arrayBuffer(); })
+      const baixar = n => fetch(P + n + '.mp3' + VERSAO).then(r => { if (!r.ok) throw new Error(n); return r.arrayBuffer(); })
         .then(b => new Promise((ok, erro) => ac.decodeAudioData(b, ok, erro)))
         .then(buf => { prontos++; if (aoAvancar) aoAvancar(prontos / nomes.length); return buf; });
       const bufs = await Promise.all(nomes.map(baixar));
       const buffers = {}; nomes.forEach((n, i) => { buffers[n] = bufs[i]; });
-      cache[m.id] = { mapa, buffer: buffers.fundo, buffers };
-      return cache[m.id];
+      return guardar(m, { mapa, buffer: buffers.fundo, buffers });
     }
     let mapa, bytes;
     if (m.arquivo.extra) ({ mapa, bytes } = await (await import('./extras.js')).obter(m, aoAvancar));   // trancada pela senha (Firebase)
@@ -67,8 +72,7 @@ export function carregar(ac, m, aoAvancar) {
       fetch(m.arquivo.audio).then(r => { if (!r.ok) throw new Error('áudio'); return r.arrayBuffer(); }),
     ]);
     const buffer = await new Promise((ok, erro) => ac.decodeAudioData(bytes, ok, erro));
-    cache[m.id] = { mapa, buffer };
-    return cache[m.id];
+    return guardar(m, { mapa, buffer });
   })().catch(e => { delete cache[m.id]; throw e; });
   return Promise.resolve(cache[m.id]);
 }
@@ -159,7 +163,7 @@ export function compor(m) {
 }
 
 // ---------- troca de instrumento ----------
-export const INSTRUMENTOS = { guitarra: { nome: 'Guitarra', emoji: '🎸' }, bateria: { nome: 'Bateria', emoji: '🥁', oculto: true /* desligada por enquanto: difícil demais, vamos refinar */ }, teclado: { nome: 'Teclado', emoji: '🎹' }, sabre: { nome: 'Sabre', emoji: '⚔️' } };
+export const INSTRUMENTOS = { guitarra: { nome: 'Guitarra', emoji: '🎸' }, bateria: { nome: 'Bateria', emoji: '🥁' }, teclado: { nome: 'Teclado', emoji: '🎹' }, sabre: { nome: 'Sabre', emoji: '⚔️' } };
 export const INSTR_PADRAO = { troca: false, guitarra: true, bateria: true, teclado: true, sabre: true };
 export function ligados(op) {
   if (!op || !op.troca) return ['guitarra'];
@@ -221,9 +225,9 @@ function notasTeclado(m, comp, sec, dif, frase) {
 
 // músicas com faixas separadas: cada parte tem um instrumento (guitarra, bateria ou caixinhas do sabre)
 function partituraFaixas(mapa, dif, op) {
-  const L = ligados(op).filter(i => i !== 'bateria');
+  const L = ligados(op);
   const troca = !!(op && op.troca);
-  const ALT = { guitarra: ['teclado', 'sabre'], bateria: ['guitarra', 'teclado', 'sabre'], teclado: ['guitarra', 'sabre'], sabre: ['guitarra', 'teclado'] };
+  const ALT = { guitarra: ['teclado', 'bateria', 'sabre'], bateria: ['guitarra', 'teclado', 'sabre'], teclado: ['guitarra', 'bateria', 'sabre'], sabre: ['guitarra', 'bateria', 'teclado'] };
   const qual = i => L.includes(i) ? i : (ALT[i].find(x => L.includes(x)) || 'guitarra');
   const partes = troca ? mapa.partes : [{ t: 0, instr: 'guitarra' }];
   const trocas = [];
@@ -250,8 +254,12 @@ function partituraFaixas(mapa, dif, op) {
   notas.forEach((n, i) => { n.id = i; n.frase = fraseDe(n.t); n.estrela = n.frase % 4 === 2; });
   const passos = bat.slice(1).map((b, i) => b - bat[i]).sort((a, b) => a - b);
   const oitavo = (passos[passos.length >> 1] || 0.5) / 2;
-  const nomes = mapa.nomeGuitarra && mapa.nomeGuitarra !== 'Guitarra' ? { guitarra: { nome: mapa.nomeGuitarra, emoji: '🪗' } } : null;
-  return { oitavo, duracao: mapa.duracao, batidas: bat, notas, trocas, nomes };
+  const nomes = {};
+  for (const [k, [nome, emoji]] of Object.entries(mapa.nomes || {})) nomes[k] = { nome, emoji };
+  // onde cai o "1" de cada compasso, e o pulso que o corpo sente (no Blues, que é 6/8, um pulso a cada 3 batidas)
+  const fortes = new Set(mapa.fortes || []), F = mapa.fortes || [0, 4], comp = F.length > 1 ? F[1] - F[0] : 4;
+  const pulso = comp === 6 ? bat.filter((_, i) => (((i - F[0]) % 3) + 3) % 3 === 0) : bat;
+  return { oitavo, duracao: mapa.duracao, batidas: bat, fortes, pulso, notas, trocas, nomes, teclas: !!mapa.teclas };
 }
 function bisecaArr(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }
 
@@ -540,8 +548,13 @@ export class BandaAudio {
   constructor(ac, m, comp, t0) {
     this.ac = ac;
     this.saida = ac.createGain(); this.saida.gain.value = 1; this.saida.connect(ac.destination);
-    this.fonte = ac.createBufferSource(); this.fonte.buffer = cache[m.id].buffer; this.fonte.connect(this.saida);
-    const agora = ac.currentTime;
+    this.buffer = cache[m.id].buffer; this.tocar(t0);
+  }
+  tocar(t0) {
+    if (this.fonte) try { this.fonte.stop(); } catch {}
+    this.t0 = t0;
+    this.fonte = this.ac.createBufferSource(); this.fonte.buffer = this.buffer; this.fonte.connect(this.saida);
+    const agora = this.ac.currentTime;
     // quem entrou atrasado começa do meio da música
     if (t0 >= agora) this.fonte.start(t0); else this.fonte.start(agora, agora - t0);
   }
@@ -559,28 +572,42 @@ export class BandaAudio {
   }
 }
 
-// banda com as faixas separadas: fundo + guitarra + bateria tocando juntas.
+// banda com as faixas separadas: fundo + guitarra + bateria (+ teclado) tocando juntas.
 // Errou a nota? A faixa do seu instrumento quase some até você acertar de novo.
+const DESTAQUE = { guitarra: 1.3, bateria: 1.25, teclado: 1.5 };   // o SEU instrumento toca um pouco mais alto
 export class BandaFaixas {
   constructor(ac, m, comp, t0) {
-    this.ac = ac;
-    const c = cache[m.id];
-    this.saida = ac.createGain(); this.saida.gain.value = 1; this.saida.connect(ac.destination);
-    this.g = {}; this.fontes = [];
-    const agora = ac.currentTime;
-    for (const k of Object.keys(c.buffers)) {
-      const gn = ac.createGain(); gn.gain.value = 1; gn.connect(this.saida);
-      const s = ac.createBufferSource(); s.buffer = c.buffers[k]; s.connect(gn);
-      if (t0 >= agora) s.start(t0); else s.start(agora, agora - t0);   // quem entrou atrasado começa do meio
-      this.g[k] = gn; this.fontes.push(s);
-    }
+    this.ac = ac; this.c = cache[m.id]; this.foco = null;
+    this.saida = ac.createGain(); this.saida.gain.value = 0.85; this.saida.connect(ac.destination);
+    this.g = {};
+    for (const k of Object.keys(this.c.buffers)) { const gn = ac.createGain(); gn.connect(this.saida); this.g[k] = gn; }
+    this.tocar(t0);
+  }
+  // t0 = horário (do relógio do áudio) em que a música começa. Dá pra chamar de novo pra reacertar no meio.
+  tocar(t0) {
+    const { ac, c } = this, agora = ac.currentTime + 0.03;
+    if (this.fontes) this.fontes.forEach(s => { try { s.stop(); } catch {} });
+    this.t0 = t0;
+    this.fontes = Object.keys(c.buffers).map(k => {
+      const s = ac.createBufferSource(); s.buffer = c.buffers[k]; s.connect(this.g[k]);
+      // alguns iPhones deixam uns 25 ms de silêncio no começo do MP3; aqui a gente pula esse pedaço
+      const pula = c.mapa.amostras && (s.buffer.duration - c.mapa.amostras / 44100) > 0.024 ? 1105 / 44100 : 0;
+      if (t0 >= agora) s.start(t0, pula); else s.start(agora, agora - t0 + pula);   // quem entrou atrasado começa do meio
+      return s;
+    });
   }
   parar() {
     const t = this.ac.currentTime;
     try { this.saida.gain.setTargetAtTime(0, t, 0.1); this.fontes.forEach(s => s.stop(t + 0.6)); } catch {}
   }
-  volta(k) { if (this.g[k]) this.g[k].gain.setTargetAtTime(1, this.ac.currentTime, 0.015); }
-  abafa(k) { if (this.g[k]) this.g[k].gain.setTargetAtTime(0.1, this.ac.currentTime, 0.04); }
+  nivel(k) { return k === this.foco ? DESTAQUE[k] || 1 : 1; }
+  focar(k) {   // mudou o instrumento do jogador
+    if (k === this.foco) return;
+    this.foco = k;
+    for (const x of Object.keys(this.g)) this.g[x].gain.setTargetAtTime(this.nivel(x), this.ac.currentTime, 0.2);
+  }
+  volta(k) { if (this.g[k]) this.g[k].gain.setTargetAtTime(this.nivel(k), this.ac.currentTime, 0.012); }
+  abafa(k) { if (this.g[k]) this.g[k].gain.setTargetAtTime(0.12, this.ac.currentTime, 0.04); }
   solo() { this.volta('guitarra'); return () => {}; }
   tambor() { this.volta('bateria'); return () => {}; }
   piano() { this.volta('teclado'); return () => {}; }

@@ -3,7 +3,8 @@
 // Multiplayer: todo mundo da sala toca a MESMA música ao mesmo tempo (horário do servidor),
 // cada um na sua dificuldade, e os pontos vão aparecendo ao vivo pros outros.
 import * as rede from './rede.js';
-import { MUSICAS, musicaPorId, DIFS, partitura, Banda, BandaAudio, BandaFaixas, bipe, carregarLista, carregar, carregada, INSTRUMENTOS, INSTR_PADRAO, ligados } from './musica.js';
+import { MUSICAS, musicaPorId, DIFS, partitura, Banda, BandaAudio, BandaFaixas, bipe, carregarLista, carregar, carregada, INSTRUMENTOS, INSTR_PADRAO, ligados } from './musica.js?v=3';
+import { cenario, limparCenario, capaDe } from './cenario.js?v=3';
 import * as extras from './extras.js';
 
 // a prévia (fora do site do jogo) não consegue falar com o servidor: só sozinho
@@ -15,7 +16,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 
 const CORES = ['#2fdc6b', '#ff4d5e', '#ffd23f', '#3aa0ff'];
 const ESCURAS = ['#138a3f', '#b3202f', '#c79a00', '#1660b3'];
-const JANELA = 0.135, PERFEITO = 0.05, OTIMO = 0.09; // segundos de tolerância
+const JANELA = 0.135, JBATERIA = 0.16, PERFEITO = 0.05, OTIMO = 0.09; // segundos de tolerância
 const JSABRE = 0.5;   // notas voadoras (Fruit Ninja): dá pra cortar meio segundo antes ou depois do ponto mais alto
 const SUBIDA = 0.85;  // segundos voando até o ponto mais alto
 // sabre no teclado: W A S D = mão esquerda, setas (ou I J K L) = mão direita
@@ -43,6 +44,7 @@ let atrasoMs = guardado('ph-atraso', 0);
 function mostrar(id) {
   ['telaInicio', 'telaMusicas', 'telaComo', 'telaAtraso', 'telaSala', 'telaFim', 'telaExtras'].forEach(t => { $(t).hidden = t !== id; });
   $('hud').hidden = id !== null;
+  if (!['telaMusicas', 'telaSala'].includes(id)) pararPrevia();
 }
 let toastT = 0;
 function toast(msg, ms = 2200) {
@@ -65,7 +67,7 @@ aplicarTema(tema);
 $('btnTema').onclick = () => { tema = tema === 'escuro' ? 'claro' : 'escuro'; try { localStorage.setItem('cp_tema', tema); } catch {} aplicarTema(tema); };
 
 // ---------- áudio ----------
-let ac = null;
+let ac = null, pausado = false;
 function audio() {
   try {
     if (!ac) {
@@ -73,13 +75,19 @@ function audio() {
       // iPhone: toca mesmo com a chavinha do silencioso (quando o aparelho deixa)
       try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
     }
-    if (ac.state === 'suspended') ac.resume();
+    if (ac.state !== 'running' && !pausado) ac.resume();
   } catch {}
   return ac;
 }
 addEventListener('pointerdown', audio, true);
 addEventListener('keydown', audio, true);
-const latencia = () => (ac ? (ac.outputLatency || ac.baseLatency || 0) : 0) + atrasoMs / 1000;
+// a demora do aparelho pra soltar o som oscila a cada instante: usa uma média, senão as notas tremem
+let latSuave = null;
+function latencia() { return (latSuave || 0) + atrasoMs / 1000; }
+function medirLatencia() {
+  const l = ac ? Math.min(0.5, ac.outputLatency || ac.baseLatency || 0) : 0;
+  latSuave = latSuave == null || Math.abs(l - latSuave) > 0.06 ? l : latSuave + (l - latSuave) * 0.03;
+}
 
 // ---------- recordes (neste aparelho) ----------
 const recordes = guardado('ph-rec', {});
@@ -87,15 +95,26 @@ const recorde = (m, d) => recordes[m + ':' + d] || 0;
 
 // ---------- listas de músicas e dificuldade ----------
 function desenharMusicas(el, sel, aoEscolher, dif) {
-  el.innerHTML = MUSICAS.filter(m => !m.oculta || m.id === escolha.musica && false).map(m => {
-    const rec = recorde(m.id, dif);
-    return `<button class="musica ${m.id === sel ? 'on' : ''}" data-id="${m.id}" ${aoEscolher ? '' : 'disabled'}>
-      <span class="em" style="background:${m.cor}33">${m.capa ? `<img src="${esc(m.capa)}" alt="">` : m.emoji}</span>
-      <span><b>${esc(m.nome)}</b><small>${esc(m.desc)}</small></span>
-      <span class="rec">${rec ? '🏆 ' + rec.toLocaleString('pt-BR') : ''}</span></button>`;
+  el.innerHTML = MUSICAS.filter(m => !m.oculta).map(m => {
+    const rec = recorde(m.id, dif), capa = m.capa || capaDe(m.id);
+    return `<button class="musica ${m.id === sel ? 'on' : ''}" data-id="${m.id}" style="--cm:${m.cor}" ${aoEscolher ? '' : 'disabled'}>
+      <span class="em">${capa ? `<img src="${esc(capa)}" alt="">` : ''}${m.capa ? '' : `<i>${m.emoji}</i>`}</span>
+      <span class="tx"><b>${esc(m.nome)}</b><small>${esc(m.desc)}</small>${rec ? `<small class="rec">🏆 ${rec.toLocaleString('pt-BR')}</small>` : ''}</span>
+      <span class="eqz" aria-hidden="true"><i></i><i></i><i></i></span></button>`;
   }).join('');
-  if (aoEscolher) el.querySelectorAll('.musica').forEach(b => { b.onclick = () => aoEscolher(b.dataset.id); });
+  if (aoEscolher) el.querySelectorAll('.musica').forEach(b => { b.onclick = () => { tocarPrevia(b.dataset.id); aoEscolher(b.dataset.id); }; });
 }
+// trechinho da música ao escolher
+let previa = null;
+function tocarPrevia(id) {
+  const m = musicaPorId(id);
+  pararPrevia();
+  if (!m.arquivo || !m.arquivo.pasta) return;
+  previa = new Audio(m.arquivo.pasta + 'previa.mp3?v=3'); previa.volume = 0.7;
+  previa.onended = () => document.body.classList.remove('previa');
+  previa.play().then(() => document.body.classList.add('previa')).catch(() => {});
+}
+function pararPrevia() { if (previa) { previa.onended = null; previa.pause(); previa = null; } document.body.classList.remove('previa'); }
 function desenharDifs(el, sel, aoEscolher) {
   el.innerHTML = Object.entries(DIFS).map(([id, d]) => `<button data-id="${id}" class="${id === sel ? 'on' : ''}">${d.emoji} ${d.nome}</button>`).join('');
   el.querySelectorAll('button').forEach(b => { b.onclick = () => aoEscolher(b.dataset.id); });
@@ -124,6 +143,7 @@ function telaSolo() {
 
 // ======================= a partida =======================
 function novaPartida({ musica, dif, inicioPerf, online, ids = [], rodada = 0, instr = null }) {
+  pausado = false; $('telaPausa').hidden = true;
   const ctx = audio();
   if (J && J.banda) J.banda.parar();
   const m = musicaPorId(musica), p = partitura(m, dif, instr);
@@ -132,17 +152,53 @@ function novaPartida({ musica, dif, inicioPerf, online, ids = [], rodada = 0, in
   const frases = {};
   p.notas.forEach(n => { if (n.estrela) { frases[n.frase] = frases[n.frase] || { total: 0, acertos: 0, falhou: false }; frases[n.frase].total++; } });
   J = {
-    m, dif, p, notas: p.notas.map(n => ({ ...n, st: 0 })), perf0: inicioPerf, banda: new (m.arquivo ? (m.arquivo.pasta ? BandaFaixas : BandaAudio) : Banda)(ctx, m, p, t0),
-    janela: DIFS[dif].janela, pontos: 0, combo: 0, maxCombo: 0, acertos: 0, perfeitos: 0, erros: 0, errosSeguidos: 0,
+    m, dif, p, notas: p.notas.map(n => ({ ...n, st: 0 })), perf0: inicioPerf, D: null, t0ac: t0, inicioServ: rede.agora() + (inicioPerf - performance.now()), rodou: false, banda: new (m.arquivo ? (m.arquivo.pasta ? BandaFaixas : BandaAudio) : Banda)(ctx, m, p, t0),
+    janela: DIFS[dif].janela, pontos: 0, combo: 0, maxCombo: 0, acertos: 0, perfeitos: 0, otimos: 0, bons: 0, erros: 0, errosSeguidos: 0,
     energia: 0, dobro: null, frases, segurando: [null, null, null, null], apertado: [0, 0, 0, 0], efeitos: [], faiscas: [],
     online, ids, rodada, fim: false, prox: 0, ultEnvio: 0, contou: -1, avisoTroca: 0, batida: {},
   };
   fase = 'jogo'; mostrar(null);
   prepararDancarino();
   falar('');
+  $('btnSairJogo').textContent = online ? '✕ sair' : '❚❚ pausa';
   montarRivais(); atualizarHUD();
+  setTimeout(() => { if (J && J.m === m && tempo() < 1) aviso(m.nome, 1500); }, 60);
 }
-const tempo = (perfMs = performance.now()) => (perfMs - J.perf0) / 1000 - latencia();
+// O relógio da partida segue o ÁUDIO de verdade (não o relógio do celular): J.D liga os dois, corrigido aos pouquinhos.
+const tempo = (perfMs = performance.now()) => perfMs / 1000 - (J.D == null ? J.perf0 / 1000 : J.D) - latencia();
+function relogio() {
+  if (!ac || !J) return;
+  medirLatencia();
+  const agora = performance.now() / 1000, D = agora - (ac.currentTime - J.t0ac);
+  if (J.D == null || pausado || Math.abs(D - J.D) > 0.08) J.D = D; else J.D += (D - J.D) * 0.04;
+  if (ac.state === 'running') J.rodou = true;
+  // na sala, se este celular ficou pra trás (ligação, tela bloqueada…), pula pro ponto em que os outros estão
+  if (J.online && ac.state === 'running' && !J.fim && J.banda.tocar) {
+    const devia = (rede.agora() - J.inicioServ) / 1000, esta = ac.currentTime - J.t0ac;
+    if (Math.abs(devia - esta) > 0.3 && devia < J.p.duracao) { J.t0ac = ac.currentTime - devia; J.banda.tocar(J.t0ac); J.D = null; soltarTudo(); }
+  }
+}
+function soltarTudo() { dedos.clear(); golpes.clear(); for (let tr = 0; tr < 4; tr++) soltar(tr); }
+// ---------- pausa (só no modo sozinho: na sala a música é a mesma pra todo mundo) ----------
+let contagem = 0;
+function pausar() {
+  if (!J || J.online || J.fim || fase !== 'jogo') return;
+  clearInterval(contagem); $('aviso').hidden = true;
+  pausado = true; soltarTudo();
+  if (ac && ac.state === 'running') ac.suspend().catch(() => {});
+  $('pausaMusica').textContent = `${J.m.nome} · ${DIFS[J.dif].nome}`;
+  $('telaPausa').hidden = false;
+}
+function continuar() {
+  $('telaPausa').hidden = true;
+  let n = 3; aviso('3', 700); clearInterval(contagem);
+  contagem = setInterval(() => {
+    n--;
+    if (n > 0) { aviso(String(n), 700); return; }
+    clearInterval(contagem); pausado = false; audio();
+  }, 700);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) { pararPrevia(); pausar(); if (J && fase === 'jogo') soltarTudo(); } else if (J && fase === 'jogo') audio(); });
 const mult = () => Math.min(4, 1 + Math.floor(J.combo / 10));
 const dobrado = () => !!J.dobro;
 
@@ -155,8 +211,9 @@ function pressionar(tr, ts = performance.now(), deslizando = false) {
   for (let i = J.prox; i < J.notas.length; i++) {
     const n = J.notas[i];
     if (n.t - t > JANELA) break;
-    if (n.st !== 0 || n.trilha !== tr) continue;
-    if (Math.abs(n.t - t) <= JANELA) { alvo = n; break; }
+    if (n.st !== 0 || n.trilha !== tr || n.instr === 'sabre' || n.instr === 'bateria' || Math.abs(n.t - t) > JANELA) continue;
+    if (!alvo) { alvo = n; if (t - n.t < 0.07) break; }                   // a mais antiga da fila…
+    else { if (Math.abs(n.t - t) < 0.05) alvo = n; break; }                // …a não ser que já tenha passado e a próxima esteja em cima
   }
   if (!alvo) { // tocou sem nota
     if (deslizando) return;   // arrastando o dedo: passar por trilha vazia não é erro
@@ -202,7 +259,7 @@ const modoSabre = () => J && pesosInstr(tempo()).w.sabre > 0.5;
 function acertar(n, d) {
   const q = d <= PERFEITO ? ['PERFEITO!', 50] : d <= OTIMO ? ['ÓTIMO', 40] : ['BOM', 25];
   J.combo++; J.maxCombo = Math.max(J.maxCombo, J.combo); J.acertos++; J.errosSeguidos = 0;
-  if (d <= PERFEITO) J.perfeitos++;
+  if (d <= PERFEITO) J.perfeitos++; else if (d <= OTIMO) J.otimos++; else J.bons++;
   J.pontos += q[1] * mult() * (dobrado() ? 2 : 1);
   const som = n.instr === 'sabre' ? (J.banda.corte ? J.banda.corte(n.lado) : J.banda.tambor('caixa'), () => {})
     : n.instr === 'bateria' ? J.banda.tambor(n.peca)
@@ -225,6 +282,8 @@ function acertar(n, d) {
     J.efeitos.push({ tr: n.trilha, txt: repetido ? '' : q[0], cor: d <= PERFEITO ? '#fff36b' : '#fff', ini: performance.now() });
     for (let i = 0; i < 10; i++) J.faiscas.push({ tr: n.trilha, a: Math.random() * Math.PI, v: 120 + Math.random() * 220, ini: performance.now(), cor: n.estrela ? '#bff6ff' : CORES[n.trilha] });
   }
+  { const u = J.efeitos[J.efeitos.length - 1]; for (const e of J.efeitos) if (e !== u && u.txt && e.txt && e.tr === u.tr && e.kit === u.kit) e.txt = ''; }   // um texto por trilha
+  if (J.faiscas.length > 160) J.faiscas.splice(0, J.faiscas.length - 160);
   if (n.estrela) {
     const f = J.frases[n.frase]; f.acertos++;
     if (f.acertos === f.total && !f.falhou) {
@@ -278,7 +337,11 @@ function som1(fs) { const c = audio(); if (c) fs.forEach((f, i) => bipe(c, f, 0.
 
 // ---------- a cada quadro ----------
 function passo() {
+  relogio();
+  if (ac && ac.state !== 'running' && J.rodou && !pausado && !J.online) pausar();   // ligação, Siri… o celular cortou o som
+  if (pausado) return;
   const t = tempo();
+  if (J.banda.focar) J.banda.focar(pesosInstr(t).atual);
   // notas longas sendo seguradas
   J.segurando.forEach((s, tr) => {
     if (!s) return;
@@ -295,7 +358,7 @@ function passo() {
   for (let i = J.prox; i < J.notas.length; i++) {
     const n = J.notas[i];
     if (n.t > t - JANELA) break;
-    if (n.st === 0 && !(n.instr === 'sabre' && n.t > t - JSABRE)) errarNota(n);
+    if (n.st === 0 && !(n.instr === 'sabre' && n.t > t - JSABRE) && !(n.instr === 'bateria' && n.t > t - JBATERIA)) errarNota(n);
   }
   while (J.prox < J.notas.length && J.notas[J.prox].st !== 0 && J.notas[J.prox].t < t - JSABRE) J.prox++;
   if (J.dobro && t > J.dobro.fim) J.dobro = null;
@@ -377,12 +440,13 @@ setInterval(atualizarRivais, 300);
 // ======================= desenho =======================
 const cv = $('tela'), g = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1;
+const SPR = new Map();   // desenhos prontos das notas (bem mais leve que redesenhar brilho por brilho)
 function ajustarTela() {
   DPR = Math.min(2, devicePixelRatio || 1);
   W = innerWidth; H = innerHeight;
   cv.width = W * DPR; cv.height = H * DPR;
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
-  fundoCache = null;
+  limparCenario(); SPR.clear();
 }
 addEventListener('resize', ajustarTela);
 const FONTE = '"Nunito", system-ui, -apple-system, sans-serif';
@@ -407,83 +471,18 @@ function trilhaDoX(x) {
 function bisseca(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }
 // em que ponto da batida estamos (0 a 1) e qual batida
 function batida(t) {
-  if (J && J.p.batidas) { const B = J.p.batidas, i = Math.max(0, bisseca(B, t) - 1), d = (B[i + 1] || B[i] + 0.5) - B[i]; return { n: i, f: Math.max(0, Math.min(1, (t - B[i]) / d)) }; }
+  if (J && J.p.batidas) { const B = J.p.pulso || J.p.batidas, i = Math.max(0, bisseca(B, t) - 1), d = (B[i + 1] || B[i] + 0.5) - B[i]; return { n: i, f: Math.max(0, Math.min(1, (t - B[i]) / d)) }; }
   const d = J ? J.p.oitavo * 2 : 0.5; return { n: Math.floor(t / d), f: ((t / d) % 1 + 1) % 1 };
 }
 
-// ---------- fundo: palco com treliça de luzes, holofotes, fumaça e plateia ----------
-let fundoCache = null;
-function fundoFixo() {
-  // a parte que não mexe vai pra uma imagem só (mais leve no celular)
-  const c = document.createElement('canvas'); c.width = W * DPR; c.height = H * DPR;
-  const x = c.getContext('2d'); x.scale(DPR, DPR);
-  const gr = x.createLinearGradient(0, 0, 0, H);
-  if (escuro()) { gr.addColorStop(0, '#05030f'); gr.addColorStop(0.45, '#140a33'); gr.addColorStop(1, '#2a0f4a'); }
-  else { gr.addColorStop(0, '#2b1670'); gr.addColorStop(0.45, '#4f27a8'); gr.addColorStop(1, '#8a3fc4'); }
-  x.fillStyle = gr; x.fillRect(0, 0, W, H);
-  // brilho atrás do palco
-  const G = geo(), rg = x.createRadialGradient(W / 2, G.topoY - 40, 10, W / 2, G.topoY - 40, W * 0.7);
-  rg.addColorStop(0, 'rgba(255,120,200,.35)'); rg.addColorStop(1, 'rgba(255,120,200,0)');
-  x.fillStyle = rg; x.fillRect(0, 0, W, H);
-  // bolinhas desfocadas (bokeh)
-  for (let i = 0; i < 26; i++) {
-    const bx = (i * 97.3) % W, by = (i * 53.7) % (H * 0.55), r = 6 + (i % 5) * 5;
-    const b = x.createRadialGradient(bx, by, 0, bx, by, r);
-    b.addColorStop(0, `hsla(${(i * 47) % 360},90%,75%,.16)`); b.addColorStop(1, 'hsla(0,0%,100%,0)');
-    x.fillStyle = b; x.beginPath(); x.arc(bx, by, r, 0, 7); x.fill();
-  }
-  // treliça (a estrutura de metal das luzes)
-  x.strokeStyle = 'rgba(255,255,255,.18)'; x.lineWidth = 2;
-  const ty = Math.max(8, H * 0.012);
-  x.beginPath(); x.moveTo(0, ty); x.lineTo(W, ty); x.moveTo(0, ty + 10); x.lineTo(W, ty + 10); x.stroke();
-  for (let i = 0; i < W; i += 14) { x.beginPath(); x.moveTo(i, ty); x.lineTo(i + 7, ty + 10); x.lineTo(i + 14, ty); x.stroke(); }
-  return c;
-}
-function fundo(t, energia, intensidade) {
-  if (!fundoCache || fundoCache.width !== W * DPR) fundoCache = fundoFixo();
-  g.drawImage(fundoCache, 0, 0, W, H);
-  const ty = Math.max(8, H * 0.012) + 12;
-  // lâmpadas da treliça piscando na batida
+// ---------- fundo: o cenário da música (cenario.js) ----------
+function fundo(t, energia, intensidade, id = 'palco', p = 0, plateia = true) {
   const b = J && fase === 'jogo' ? batida(tempo()) : { n: Math.floor(t * 2), f: (t * 2) % 1 };
-  const cores = energia ? ['#7ff3ff', '#ffffff', '#3ad1ff'] : ['#ff3d8b', '#ffd23f', '#3aa0ff', '#2fdc6b'];
-  const nL = Math.max(6, Math.round(W / 60));
-  g.save(); g.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < nL; i++) {
-    const lx = (i + 0.5) * W / nL, cor = cores[i % cores.length];
-    const aceso = (i + b.n) % 2 === 0 ? 1 - b.f * 0.6 : 0.35;
-    const rg = g.createRadialGradient(lx, ty, 0, lx, ty, 22);
-    rg.addColorStop(0, cor); rg.addColorStop(0.25, cor + 'aa'); rg.addColorStop(1, cor + '00');
-    g.globalAlpha = aceso; g.fillStyle = rg; g.beginPath(); g.arc(lx, ty, 22, 0, 7); g.fill();
-  }
-  // holofotes balançando
-  g.globalAlpha = 0.5 + intensidade * 0.5;
-  for (let i = 0; i < 4; i++) {
-    const ox = W * (0.1 + i * 0.27), ang = Math.sin(t * (0.7 + i * 0.13) + i * 2.1) * 0.5, cor = cores[i % cores.length];
-    const len = H * 0.95, ex = ox + Math.sin(ang) * len, ey = ty + Math.cos(ang) * len;
-    const lg = g.createLinearGradient(ox, ty, ex, ey);
-    lg.addColorStop(0, cor + '66'); lg.addColorStop(1, cor + '00');
-    const nx = Math.cos(ang) * 110, ny = -Math.sin(ang) * 110;
-    g.fillStyle = lg; g.beginPath(); g.moveTo(ox - 5, ty); g.lineTo(ox + 5, ty); g.lineTo(ex + nx, ey + ny); g.lineTo(ex - nx, ey - ny); g.closePath(); g.fill();
-  }
-  g.restore();
-  // plateia: cabeças e mãos pra cima quando o combo esquenta
-  const base = H + 4;
-  g.fillStyle = escuro() ? '#030108' : '#1a0b3d';
-  for (let x = -10, i = 0; x < W + 20; x += 24, i++) {
-    const pulo = Math.max(0, Math.sin(t * 7 + i * 1.7)) * (2 + intensidade * 10);
-    const y = base - 30 - pulo - (i % 3) * 6;
-    g.beginPath(); g.arc(x, y, 10, 0, 7); g.fill();
-    g.beginPath(); g.ellipse(x, y + 26, 15, 18, 0, 0, 7); g.fill();
-    if (intensidade > 0.3 && i % 2 === 0) { // braço levantado
-      g.save(); g.strokeStyle = g.fillStyle; g.lineWidth = 6; g.lineCap = 'round';
-      const lado = i % 4 === 0 ? -1 : 1;
-      g.beginPath(); g.moveTo(x + lado * 9, y + 14); g.lineTo(x + lado * (14 + Math.sin(t * 9 + i) * 4), y - 16 - pulo * 0.6); g.stroke(); g.restore();
-    }
-  }
+  cenario(g, { W, H, DPR, id, p: p || geo().topoY, t, b, k: intensidade, energia, plateia, escuro: escuro() });
 }
 
 // ---------- o boneco do jogador dançando no palco ----------
-const DANC = { img: null, look: null, roupa: '#5b3cc4', pele: '#e8b38f', caido: 0 };
+const DANC = { img: null, look: null, roupa: '#1f6fb8', pele: '#e8b38f', caido: 0 };
 function prepararDancarino() {
   DANC.img = null;
   if (!AV) return;
@@ -493,9 +492,17 @@ function prepararDancarino() {
     const img = new Image(); img.onload = () => { DANC.img = img; };
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     const C = AV.CATALOGO, ach = (l, id) => (l || []).find(x => x.id === id);
-    DANC.roupa = (ach(C.corRoupa, look.corRoupa) || {}).cor || '#5b3cc4';
+    DANC.roupa = (ach(C.corRoupa, look.corRoupa) || {}).cor || '#1f6fb8';
     DANC.pele = (ach(C.pele, look.pele) || {}).cor || '#e8b38f';
   } catch {}
+}
+function sanfona(S, abre) {   // o forró se toca de sanfona
+  const w = S * (0.34 + 0.1 * abre), h = S * 0.36;
+  g.save(); g.rotate(0.35);
+  for (let i = 0; i < 7; i++) { g.fillStyle = i % 2 ? '#7d1c1c' : '#c9372c'; g.fillRect(-w / 2 + i * w / 7, -h / 2, w / 7 + 0.5, h); }
+  g.fillStyle = '#efe6d2'; g.fillRect(w / 2, -h * 0.56, S * 0.1, h * 1.12); g.fillStyle = '#1b2333'; for (let k = 0; k < 6; k++) g.fillRect(w / 2 + S * 0.045, -h * 0.5 + k * h * 0.18, S * 0.055, h * 0.08);
+  g.fillStyle = '#c9372c'; g.fillRect(-w / 2 - S * 0.09, -h * 0.56, S * 0.1, h * 1.12); g.fillStyle = '#ffe9b0'; for (let k = 0; k < 8; k++) { g.beginPath(); g.arc(-w / 2 - S * (0.06 - (k % 2) * 0.035), -h * 0.42 + Math.floor(k / 2) * h * 0.28, S * 0.012, 0, 7); g.fill(); }
+  g.restore();
 }
 function desenharDancarino(t, G) {
   if (!DANC.img) return;
@@ -519,7 +526,7 @@ function desenharDancarino(t, G) {
   const pern = S * 0.42, tronco = S * 0.42, larg = S * 0.5;
   // pernas (passinho de um lado pro outro)
   const passo = nivel ? Math.sin(ph) * S * 0.1 * nivel : 0;
-  g.lineCap = 'round'; g.lineWidth = S * 0.13; g.strokeStyle = '#2b1d5c';
+  g.lineCap = 'round'; g.lineWidth = S * 0.13; g.strokeStyle = '#22345a';
   g.beginPath(); g.moveTo(-larg * 0.22, -pern); g.lineTo(-larg * 0.3 + passo, -S * 0.04); g.stroke();
   g.beginPath(); g.moveTo(larg * 0.22, -pern); g.lineTo(larg * 0.3 + passo * (nivel ? -1 : 1), -S * 0.04); g.stroke();
   g.fillStyle = '#fff';
@@ -533,12 +540,13 @@ function desenharDancarino(t, G) {
   // guitarra (na bateria some; no teclado vira um "keytar" branco)
   const instrAgora = pesosInstr(t).atual;
   g.save(); g.translate(S * 0.02, -pern - tronco * 0.35); g.rotate(-0.45 + (nivel ? Math.sin(ph) * 0.06 : 0));
+  if (J.p.teclas && instrAgora === 'guitarra') { sanfona(S, Math.sin(ph) * (nivel || 0.25)); g.globalAlpha = 0; }
   if (instrAgora === 'bateria' || instrAgora === 'sabre') g.globalAlpha = 0;
   g.fillStyle = '#3a2a1a'; g.fillRect(-S * 0.75, -S * 0.035, S * 0.62, S * 0.07);              // braço
   g.fillStyle = '#1a1208'; g.fillRect(-S * 0.86, -S * 0.06, S * 0.13, S * 0.12);               // cabeça do braço
-  g.fillStyle = instrAgora === 'teclado' ? '#f4f1ff' : '#e8304a';
+  g.fillStyle = instrAgora === 'teclado' ? '#eef3fa' : '#e8304a';
   g.beginPath(); g.ellipse(S * 0.02, 0, S * 0.2, S * 0.16, 0, 0, 7); g.fill();
-  if (instrAgora === 'teclado') { g.fillStyle = '#16122a'; for (let k = -3; k <= 3; k++) g.fillRect(k * S * 0.045 - S * 0.012, -S * 0.11, S * 0.024, S * 0.11); }
+  if (instrAgora === 'teclado') { g.fillStyle = '#141c2c'; for (let k = -3; k <= 3; k++) g.fillRect(k * S * 0.045 - S * 0.012, -S * 0.11, S * 0.024, S * 0.11); }
   g.beginPath(); g.ellipse(-S * 0.16, 0, S * 0.13, S * 0.11, 0, 0, 7); g.fill();
   g.fillStyle = '#fff'; g.beginPath(); g.ellipse(0, 0, S * 0.05, S * 0.12, 0, 0, 7); g.fill();
   g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 1; g.beginPath(); g.moveTo(-S * 0.82, 0); g.lineTo(S * 0.1, 0); g.stroke();
@@ -577,6 +585,7 @@ function pesosInstr(t) {
   const atual = TR[i].instr, ant = i > 0 ? TR[i - 1].instr : atual;
   const f = i > 0 ? Math.max(0, Math.min(1, (t - (TR[i].t - ANT)) / DUR)) : 1;
   const w = { guitarra: 0, bateria: 0, teclado: 0, sabre: 0 }; w[ant] += 1 - f; w[atual] += f;
+  if (J && J.p.teclas) { w.teclado += w.guitarra; w.guitarra = 0; }   // sanfona: toca-se em teclas
   return { w, atual };
 }
 // ---------- a pista ----------
@@ -585,15 +594,15 @@ function desenharJogo() {
   g.lineJoin = 'round';   // sem 'espinhos' no contorno das letras
   const dob = dobrado(), m = mult();
   const intensidade = Math.min(1, J.combo / 40);
-  fundo(t, dob, intensidade);
+  fundo(t, dob, intensidade, J.m.id, 0, false);
   desenharDancarino(t, G);
   const zBaixo = -0.13;
   const PI = pesosInstr(t), WI = PI.w, vis = 1 - WI.sabre - WI.bateria;
   // corpo da pista (fica quase transparente na bateria e no teclado; some nas caixinhas do sabre)
-  g.globalAlpha = (0.28 + 0.72 * WI.guitarra) * vis;
+  g.globalAlpha = vis;
   const pts = [ponto(G, -0.5, 1), ponto(G, 3.5, 1), ponto(G, 3.5, zBaixo), ponto(G, -0.5, zBaixo)];
   const gr = g.createLinearGradient(0, pts[0].y, 0, pts[2].y);
-  gr.addColorStop(0, dob ? 'rgba(10,60,100,.55)' : 'rgba(12,6,30,.55)'); gr.addColorStop(0.35, dob ? 'rgba(12,70,120,.92)' : 'rgba(14,8,34,.92)'); gr.addColorStop(1, dob ? 'rgba(18,90,150,.97)' : 'rgba(20,10,46,.97)');
+  gr.addColorStop(0, dob ? 'rgba(10,70,120,.55)' : 'rgba(7,14,28,.5)'); gr.addColorStop(0.35, dob ? 'rgba(12,78,130,.9)' : 'rgba(9,17,33,.9)'); gr.addColorStop(1, dob ? 'rgba(18,98,160,.96)' : 'rgba(13,24,45,.97)');
   g.fillStyle = gr; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)); g.closePath(); g.fill();
   // cor de cada trilha perto da linha de tocar
   for (let tr = 0; tr < 4; tr++) {
@@ -614,20 +623,22 @@ function desenharJogo() {
   for (let k = k0; BT ? (k < BT.length && BT[k] < t + janela) : k * bat < t + janela; k++) {
     const z = ((BT ? BT[k] : k * bat) - t) / janela; if (z < zBaixo) continue;
     const a = ponto(G, -0.5, z), b = ponto(G, 3.5, z);
-    g.strokeStyle = k % 4 === 0 ? 'rgba(255,255,255,.3)' : 'rgba(255,255,255,.1)'; g.lineWidth = (k % 4 === 0 ? 3 : 1.5) * a.s;
+    const forte = J.p.fortes ? J.p.fortes.has(k) : k % 4 === 0;
+    g.strokeStyle = forte ? 'rgba(255,255,255,.34)' : 'rgba(255,255,255,.1)'; g.lineWidth = (forte ? 3 : 1.5) * a.s;
     g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
   }
   // bordas brilhantes (mudam de cor com o multiplicador)
-  const corBorda = dob ? '#7ff3ff' : ['#ffffff', '#ffffff', '#3aa0ff', '#2fdc6b', '#ffb13d'][m];
+  const corBorda = dob ? '#7ff3ff' : ['#ffffff', J.m.cor, '#3aa0ff', '#2fdc6b', '#ffb13d'][m];
+  const pulsoB = 1 - batida(t).f;
   for (const lado of [-0.5, 3.5]) {
     const a = ponto(G, lado, 1), b = ponto(G, lado, zBaixo);
-    g.save(); g.shadowColor = corBorda; g.shadowBlur = m >= 3 || dob ? 16 : 6;
+    g.save(); g.lineCap = 'round'; g.strokeStyle = corBorda + '33'; g.lineWidth = 9 + pulsoB * (m + (dob ? 4 : 1)) * 2; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
     const lg = g.createLinearGradient(0, a.y, 0, b.y); lg.addColorStop(0, corBorda + '22'); lg.addColorStop(1, corBorda);
     g.strokeStyle = lg; g.lineWidth = 4; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); g.restore();
   }
   // linha de tocar
   const l1 = ponto(G, -0.5, 0), l2 = ponto(G, 3.5, 0);
-  g.save(); g.shadowColor = corBorda; g.shadowBlur = 12; g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 3;
+  g.save(); g.strokeStyle = corBorda + '44'; g.lineWidth = 9; g.beginPath(); g.moveTo(l1.x, l1.y); g.lineTo(l2.x, l2.y); g.stroke(); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 3;
   g.beginPath(); g.moveTo(l1.x, l1.y); g.lineTo(l2.x, l2.y); g.stroke(); g.restore();
   // alvos
   const rAlvo = G.larg / 4 * 0.37;
@@ -644,7 +655,7 @@ function desenharJogo() {
     g.fillStyle = anel; g.beginPath(); g.arc(0, 0, rAlvo, 0, 7); g.fill();
     const meio = g.createRadialGradient(0, -rAlvo * 0.2, 0, 0, 0, rAlvo * 0.75);
     if (ap || seg) { meio.addColorStop(0, '#ffffff'); meio.addColorStop(0.5, CORES[tr]); meio.addColorStop(1, ESCURAS[tr]); }
-    else { meio.addColorStop(0, '#2a1d4f'); meio.addColorStop(1, '#0c0620'); }
+    else { meio.addColorStop(0, '#26395c'); meio.addColorStop(1, '#0a1424'); }
     g.fillStyle = meio; g.beginPath(); g.arc(0, 0, rAlvo * 0.74, 0, 7); g.fill();
     g.strokeStyle = 'rgba(255,255,255,.25)'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, rAlvo * 0.5, 0, 7); g.stroke();
     g.restore();
@@ -659,11 +670,21 @@ function desenharJogo() {
     g.font = `900 15px ${FONTE}`; g.textAlign = 'center';
     for (let tr = 0; tr < 4; tr++) {
       const p = ponto(G, tr, 0), y = p.y + rAlvo * 0.62 + 6;
-      g.fillStyle = 'rgba(10,4,30,.7)'; g.beginPath(); g.roundRect(p.x - 13, y, 26, 22, 6); g.fill();
+      g.fillStyle = 'rgba(5,12,26,.7)'; g.beginPath(); g.roundRect(p.x - 13, y, 26, 22, 6); g.fill();
       g.fillStyle = CORES[tr]; g.fillText(ROTULOS[tr], p.x, y + 16);
     }
   }
   g.globalAlpha = 1;
+  // combo (desenhado embaixo das notas, pra nunca tampar nenhuma)
+  if (J.combo >= 5) {
+    const p = vis > 0.5 ? ponto(G, 1.5, 0.3) : { x: W / 2, y: H * 0.345 }, quente = J.combo >= 30;
+    g.font = `900 ${quente ? 30 : 24}px ${FONTE}`;
+    g.lineWidth = 6; g.strokeStyle = 'rgba(5,12,26,.6)';
+    const txt = J.combo + ' COMBO';
+    g.strokeText(txt, p.x, p.y);
+    if (quente) { const lg = g.createLinearGradient(0, p.y - 26, 0, p.y); lg.addColorStop(0, '#fff36b'); lg.addColorStop(1, '#ff7a1a'); g.fillStyle = lg; } else g.fillStyle = '#fff';
+    g.fillText(txt, p.x, p.y);
+  }
   // notas
   const visiveis = [];
   for (let i = Math.max(0, J.prox - 8); i < J.notas.length; i++) {
@@ -672,13 +693,18 @@ function desenharJogo() {
   }
   for (let i = visiveis.length - 1; i >= 0; i--) {
     const n = visiveis[i];
+    const par = i > 0 && visiveis[i - 1].t === n.t ? visiveis[i - 1] : null;
+    if (par && n.st === 0 && par.st === 0 && n.t >= t) {   // duas juntas: uma barra liga as duas, pra ler de longe
+      const z = (n.t - t) / janela, a = ponto(G, par.trilha, z), b = ponto(G, n.trilha, z);
+      g.globalAlpha = Math.min(1, (1 - z) * 5) * 0.75; g.strokeStyle = '#ffffff'; g.lineWidth = 6 * a.s; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); g.globalAlpha = 1;
+    }
     if (n.dur > 0 && n.st !== 1) {   // rabo da nota longa
       const zi = Math.max(zBaixo, ((n.st === 3 ? Math.max(n.t, t) : n.t) - t) / janela), zf = Math.min(1, (n.fim - t) / janela);
       if (zf > zi) {
         const a = ponto(G, n.trilha, zi), b = ponto(G, n.trilha, zf), w = rAlvo * 0.26;
         const tremor = n.st === 3 ? Math.sin(agora / 30) * 2 : 0;
         g.save();
-        if (n.st === 3) { g.shadowColor = CORES[n.trilha]; g.shadowBlur = 14; }
+        if (n.st === 3) { g.fillStyle = CORES[n.trilha] + '44'; const W2 = w * 2.1; g.beginPath(); g.moveTo(a.x - W2 * a.s, a.y); g.lineTo(a.x + W2 * a.s, a.y); g.lineTo(b.x + W2 * b.s, b.y); g.lineTo(b.x - W2 * b.s, b.y); g.fill(); }
         g.fillStyle = n.st === 2 ? 'rgba(140,140,150,.45)' : CORES[n.trilha] + (n.st === 3 ? 'ff' : 'cc');
         g.beginPath(); g.moveTo(a.x - w * a.s + tremor, a.y); g.lineTo(a.x + w * a.s + tremor, a.y); g.lineTo(b.x + w * b.s, b.y); g.lineTo(b.x - w * b.s, b.y); g.closePath(); g.fill();
         g.fillStyle = 'rgba(255,255,255,.35)';
@@ -690,7 +716,7 @@ function desenharJogo() {
     const z = (n.t - t) / janela; if (z < zBaixo - 0.05) continue;
     const p = ponto(G, n.trilha, z), r = rAlvo * 0.88 * p.s;
     g.globalAlpha = Math.min(1, (1 - z) * 5);   // aparece suave lá no fundo
-    joia(p.x, p.y, r, n.trilha, n.st === 2 ? 'erro' : n.estrela ? 'estrela' : '', agora, n.instr);
+    joia(p.x, p.y, r, n.trilha, n.st === 2 ? 'erro' : n.estrela ? 'estrela' : '', agora, J.p.teclas && n.instr === 'guitarra' ? 'teclado' : n.instr);
     g.globalAlpha = 1;
   }
   desenharKit(t, janela, WI.bateria, agora);
@@ -716,7 +742,7 @@ function desenharJogo() {
       if (!e.txt) continue;
       const y = (P.tipo === 'bumbo' ? P.y - P.ry - 26 : P.y - P.ry - 26) - k * 30;
       g.globalAlpha = Math.min(1, (1 - k) * 2); g.font = `900 17px ${FONTE}`; g.textAlign = 'center';
-      g.lineWidth = 5; g.strokeStyle = 'rgba(10,4,30,.75)'; g.strokeText(e.txt, P.x, y); g.fillStyle = e.cor; g.fillText(e.txt, P.x, y);
+      g.lineWidth = 5; g.strokeStyle = 'rgba(5,12,26,.75)'; g.strokeText(e.txt, P.x, y); g.fillStyle = e.cor; g.fillText(e.txt, P.x, y);
       g.globalAlpha = 1; continue;
     }
     const p = ponto(G, e.tr, 0), k = (agora - e.ini) / 650;
@@ -730,23 +756,13 @@ function desenharJogo() {
       g.save(); g.translate(p.x, p.y); g.scale(1, 0.58); g.beginPath(); g.arc(0, 0, rAlvo * (1 + k * 1.6), 0, 7); g.stroke(); g.restore();
     }
     if (!e.txt) continue;
-    const y = p.y - 44 - k * 34, tam = e.txt === 'PERFEITO!' ? 19 : 17;
+    const y = p.y - 44 - k * 34, tam = e.txt === 'PERFEITO!' ? 19 : 17, tx = Math.max(54, Math.min(W - 54, p.x));
     g.globalAlpha = Math.min(1, (1 - k) * 2);
     g.font = `900 ${tam * (k < 0.12 ? 1 + (0.12 - k) * 3 : 1)}px ${FONTE}`;
-    g.lineWidth = 5; g.strokeStyle = 'rgba(10,4,30,.75)'; g.strokeText(e.txt, p.x, y);
-    g.fillStyle = e.cor; g.fillText(e.txt, p.x, y);
+    g.lineWidth = 5; g.strokeStyle = 'rgba(5,12,26,.75)'; g.strokeText(e.txt, tx, y);
+    g.fillStyle = e.cor; g.fillText(e.txt, tx, y);
   }
   g.globalAlpha = 1;
-  // combo
-  if (J.combo >= 5) {
-    const p = vis > 0.5 ? ponto(G, 1.5, 0.16) : { x: W / 2, y: H * 0.37 }, quente = J.combo >= 30;
-    g.font = `900 ${quente ? 30 : 24}px ${FONTE}`;
-    g.lineWidth = 6; g.strokeStyle = 'rgba(10,4,30,.6)';
-    const txt = J.combo + ' COMBO';
-    g.strokeText(txt, p.x, p.y);
-    if (quente) { const lg = g.createLinearGradient(0, p.y - 26, 0, p.y); lg.addColorStop(0, '#fff36b'); lg.addColorStop(1, '#ff7a1a'); g.fillStyle = lg; } else g.fillStyle = '#fff';
-    g.fillText(txt, p.x, p.y);
-  }
   // progresso da música
   const prog = Math.max(0, Math.min(1, t / J.p.duracao));
   g.fillStyle = 'rgba(255,255,255,.15)'; g.fillRect(0, H - 4, W, 4);
@@ -755,10 +771,9 @@ function desenharJogo() {
 
 // ---------- a bateria de verdade ----------
 // 6 peças: prato da esquerda (elevado), caixa, tom 1, tom 2, prato da direita (elevado) e o bumbo na frente.
-// Cada nota é um anel que vai encolhendo em volta da peça: bata quando o anel encostar nela.
 const KIT = ['pratoE', 'caixa', 'tom1', 'tom2', 'pratoD', 'bumbo'];
 const PECA_KIT = { chimbal: 'pratoE', prato: 'pratoD', bumbo: 'bumbo', caixa: 'caixa', tom1: 'tom1', tom2: 'tom2' };
-const COR_KIT = { pratoE: '#ffd23f', caixa: '#ff4d5e', tom1: '#2fdc6b', tom2: '#3aa0ff', pratoD: '#ff9a3d', bumbo: '#c38bff' };
+const COR_KIT = { pratoE: '#ffd23f', caixa: '#ff4d5e', tom1: '#2fdc6b', tom2: '#3aa0ff', pratoD: '#ffd23f', bumbo: '#ff8a3d' };
 const TECLA_KIT = { pratoE: 'S', caixa: 'D', tom1: 'F', tom2: 'J', pratoD: 'K', bumbo: 'espaço' };
 const TECLAS_KIT = { s: 'pratoE', a: 'pratoE', d: 'caixa', f: 'tom1', j: 'tom2', k: 'pratoD', l: 'pratoD', ' ': 'bumbo', b: 'bumbo' };
 function geoKit() {
@@ -766,19 +781,20 @@ function geoKit() {
   const u = Math.min(W * 0.92, H * 0.55);
   const cx = W / 2, base = H * 0.84;
   const col = k => cx + (k - 2) * u * 0.2;
+  // caixa e tons na MESMA altura e os pratos só um pouco acima: o olho não precisa caçar onde a nota vai cair
   const K = {
-    pratoE: { x: col(0), y: base - u * 0.62, rx: u * 0.1, ry: u * 0.028, tipo: 'prato' },
-    caixa: { x: col(1), y: base - u * 0.3, rx: u * 0.085, ry: u * 0.038, tipo: 'tambor', alt: u * 0.06 },
-    tom1: { x: col(2), y: base - u * 0.44, rx: u * 0.075, ry: u * 0.034, tipo: 'tambor', alt: u * 0.055 },
-    tom2: { x: col(3), y: base - u * 0.4, rx: u * 0.08, ry: u * 0.036, tipo: 'tambor', alt: u * 0.06 },
-    pratoD: { x: col(4), y: base - u * 0.62, rx: u * 0.1, ry: u * 0.028, tipo: 'prato' },
+    pratoE: { x: col(0), y: base - u * 0.52, rx: u * 0.1, ry: u * 0.03, tipo: 'prato' },
+    caixa: { x: col(1), y: base - u * 0.34, rx: u * 0.088, ry: u * 0.04, tipo: 'tambor', alt: u * 0.055 },
+    tom1: { x: col(2), y: base - u * 0.36, rx: u * 0.08, ry: u * 0.036, tipo: 'tambor', alt: u * 0.06 },
+    tom2: { x: col(3), y: base - u * 0.34, rx: u * 0.088, ry: u * 0.04, tipo: 'tambor', alt: u * 0.07 },
+    pratoD: { x: col(4), y: base - u * 0.52, rx: u * 0.1, ry: u * 0.03, tipo: 'prato' },
     bumbo: { x: cx, y: base, rx: u * 0.15, ry: u * 0.15, tipo: 'bumbo' },
-    chao: base + u * 0.17, u, topo: H * 0.33, larg: u * 0.95,
+    chao: base + u * 0.17, u, topo: H * 0.37, larg: u * 0.95,
   };
   K.bumbo.alvo = base - u * 0.15;   // a barra do bumbo "pousa" na borda de cima dele
   for (const p of KIT) if (p !== 'bumbo') K[p].alvo = K[p].y;
   // mesma velocidade pra todas as colunas: a distância até a peça mostra o tempo que falta
-  K.vel = (K.bumbo.alvo - K.topo) / 1.25;
+  K.vel = (K.bumbo.alvo - K.topo) / 1.35;
   return K;
 }
 function pecaNoPonto(x, y) {
@@ -791,7 +807,7 @@ function pecaNoPonto(x, y) {
 function desenharPeca(P, nome, aceso, K) {
   const cor = COR_KIT[nome];
   g.save();
-  if (aceso) { g.shadowColor = cor; g.shadowBlur = 30; }
+  if (aceso) { const b = g.createRadialGradient(P.x, P.y, 0, P.x, P.y, P.rx * 2.2); b.addColorStop(0, cor + 'cc'); b.addColorStop(1, cor + '00'); g.fillStyle = b; g.beginPath(); g.arc(P.x, P.y, P.rx * 2.2, 0, 7); g.fill(); }
   if (P.tipo === 'prato') {
     g.save(); g.shadowBlur = 0; g.strokeStyle = '#8a8aa0'; g.lineWidth = 3;   // pedestal
     g.beginPath(); g.moveTo(P.x, P.y); g.lineTo(P.x, K.chao - 10); g.stroke();
@@ -806,34 +822,42 @@ function desenharPeca(P, nome, aceso, K) {
     g.moveTo(P.x - P.rx, P.y); g.lineTo(P.x - P.rx, P.y + P.alt); g.ellipse(P.x, P.y + P.alt, P.rx, P.ry, 0, Math.PI, 0, true); g.lineTo(P.x + P.rx, P.y); g.closePath(); g.fill();
     g.shadowBlur = 0;
     g.fillStyle = 'rgba(255,255,255,.2)'; g.fillRect(P.x - P.rx * 0.8, P.y, P.rx * 0.22, P.alt);
-    g.fillStyle = aceso ? '#ffffff' : '#ece7f6'; g.strokeStyle = cor; g.lineWidth = 3;
+    g.fillStyle = aceso ? '#ffffff' : '#f2ede4'; g.strokeStyle = cor; g.lineWidth = 3;
     g.beginPath(); g.ellipse(P.x, P.y, P.rx, P.ry, 0, 0, 7); g.fill(); g.stroke();
   } else {   // bumbo, visto de frente
-    g.fillStyle = '#1c1238'; g.beginPath(); g.arc(P.x, P.y, P.rx * 1.06, 0, 7); g.fill();
+    g.fillStyle = '#1a2436'; g.beginPath(); g.arc(P.x, P.y, P.rx * 1.06, 0, 7); g.fill();
     g.fillStyle = cor; g.beginPath(); g.arc(P.x, P.y, P.rx, 0, 7); g.fill();
     g.shadowBlur = 0;
-    g.fillStyle = aceso ? '#ffffff' : '#e6def5'; g.beginPath(); g.arc(P.x, P.y, P.rx * 0.84, 0, 7); g.fill();
+    g.fillStyle = aceso ? '#ffffff' : '#efe9df'; g.beginPath(); g.arc(P.x, P.y, P.rx * 0.84, 0, 7); g.fill();
   }
   g.restore();
 }
 function anelPeca(P, k, cor, alfa, largura) {   // efeito de acerto
-  g.save(); g.globalAlpha = alfa; g.strokeStyle = cor; g.lineWidth = largura; g.shadowColor = cor; g.shadowBlur = 10;
+  g.save(); g.globalAlpha = alfa; g.strokeStyle = cor; g.lineWidth = largura;
   g.beginPath(); g.ellipse(P.x, P.y, P.rx * k + 4, P.ry * k + 4, 0, 0, 7); g.stroke(); g.restore();
 }
 // as notas da bateria CAEM em linha reta até a peça: bata quando a bolinha encostar nela.
-// O bumbo é uma barra roxa atravessando a tela inteira, que pousa em cima do bumbo.
+// O bumbo é uma barra laranja atravessando a tela inteira, que pousa em cima do bumbo.
+function pecasDaParte(t) {
+  const TR = J.p.trocas; let i = 0; for (let k = 0; k < TR.length; k++) if (t >= TR[k].t - 0.9) i = k;
+  if (!J.usa || J.usa.i !== i) { const a = TR[i].t, z = TR[i + 1] ? TR[i + 1].t : Infinity; J.usa = { i, s: new Set(J.notas.filter(n => n.instr === 'bateria' && n.t >= a && n.t < z).map(n => PECA_KIT[n.peca] || 'caixa')) }; }
+  return J.usa.s;
+}
 function desenharKit(t, janela, peso, agora) {
   if (peso < 0.02) return;
   const K = geoKit(), v = K.vel;
   g.save(); g.globalAlpha = peso;
-  // trilhas verticais de cada peça, com o "alvo" brilhando onde a bolinha tem que encostar
+  // véu escuro atrás, pra bateria se destacar do cenário
+  { const v2 = g.createLinearGradient(0, K.topo - 30, 0, H); v2.addColorStop(0, 'rgba(6,13,26,0)'); v2.addColorStop(0.25, 'rgba(6,13,26,.72)'); v2.addColorStop(1, 'rgba(6,13,26,.88)'); g.fillStyle = v2; g.fillRect(0, K.topo - 30, W, H); }
+  // trilhas verticais só das peças que essa parte usa, até onde a bolinha tem que encostar
+  const usa = pecasDaParte(t);
   for (const p of KIT) {
-    if (p === 'bumbo') continue;
+    if (p === 'bumbo' || !usa.has(p)) continue;
     const P = K[p], lg = g.createLinearGradient(0, K.topo, 0, P.alvo);
     lg.addColorStop(0, COR_KIT[p] + '00'); lg.addColorStop(1, COR_KIT[p] + '40');
     g.fillStyle = lg; g.fillRect(P.x - 14, K.topo, 28, P.alvo - K.topo);
   }
-  g.fillStyle = 'rgba(10,4,30,.45)'; g.beginPath(); g.ellipse(W / 2, K.chao, K.u * 0.55, K.u * 0.07, 0, 0, 7); g.fill();
+  g.fillStyle = 'rgba(5,12,26,.45)'; g.beginPath(); g.ellipse(W / 2, K.chao, K.u * 0.55, K.u * 0.07, 0, 0, 7); g.fill();
   // linha do bumbo
   g.save(); g.strokeStyle = COR_KIT.bumbo; g.globalAlpha = peso * 0.5; g.lineWidth = 3; g.setLineDash([8, 8]);
   g.beginPath(); g.moveTo(W / 2 - K.larg / 2, K.bumbo.alvo); g.lineTo(W / 2 + K.larg / 2, K.bumbo.alvo); g.stroke(); g.restore();
@@ -856,7 +880,8 @@ function desenharKit(t, janela, peso, agora) {
   }
   const ordem = ['pratoE', 'pratoD', 'bumbo', 'tom1', 'tom2', 'caixa'];
   for (const p of ordem) {
-    desenharPeca(K[p], p, agora - (J.batida[p] || 0) < 120, K);
+    g.globalAlpha = peso * (usa.has(p) ? 1 : 0.38);   // peça que não toca nessa parte fica apagada
+    desenharPeca(K[p], p, agora - (J.batida[p] || 0) < 120, K); g.globalAlpha = peso;
     // a peça acende quando a nota dela está chegando: bateu no brilho máximo = na hora certa
     const dt = proxima[p];
     if (dt != null && dt < 0.4 && dt > -0.1) {
@@ -877,9 +902,9 @@ function desenharKit(t, janela, peso, agora) {
     }
     const cor = n.st === 2 ? '#8a8a96' : COR_KIT[p];
     g.save(); g.globalAlpha = peso * surge * (n.st === 2 ? 0.5 : 1);
-    if (perto) { g.shadowColor = '#fff'; g.shadowBlur = 24; }
+    if (perto) { g.fillStyle = 'rgba(255,255,255,.4)'; g.beginPath(); g.arc(P.x, y, K.u * 0.08, 0, 7); g.fill(); }
     {
-      const r = K.u * 0.045;
+      const r = K.u * 0.052;
       g.fillStyle = cor; g.beginPath(); g.arc(P.x, y, r, 0, 7); g.fill();
       g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke();
       g.fillStyle = 'rgba(255,255,255,.7)'; g.beginPath(); g.arc(P.x - r * 0.3, y - r * 0.3, r * 0.3, 0, 7); g.fill();
@@ -889,7 +914,7 @@ function desenharKit(t, janela, peso, agora) {
   if (COMPUTADOR) {
     g.font = `900 13px ${FONTE}`; g.textAlign = 'center';
     for (const p of KIT) { const P = K[p], y = p === 'bumbo' ? P.y + 6 : P.y + (P.alt || 0) + P.ry + 22;
-      const lw = p === 'bumbo' ? 56 : 26; g.fillStyle = 'rgba(10,4,30,.7)'; g.beginPath(); g.roundRect(P.x - lw / 2, y - 14, lw, 19, 5); g.fill();
+      const lw = p === 'bumbo' ? 56 : 26; g.fillStyle = 'rgba(5,12,26,.7)'; g.beginPath(); g.roundRect(P.x - lw / 2, y - 14, lw, 19, 5); g.fill();
       g.fillStyle = COR_KIT[p]; g.fillText(TECLA_KIT[p], P.x, y); }
   }
   g.restore();
@@ -902,22 +927,20 @@ function baterPeca(peca, ts = performance.now()) {
   let alvo = null;
   for (let i = J.prox; i < J.notas.length; i++) {
     const n = J.notas[i];
-    if (n.t - t > JANELA) break;
+    if (n.t - t > JBATERIA) break;
     if (n.st !== 0 || n.instr !== 'bateria' || (PECA_KIT[n.peca] || 'caixa') !== peca) continue;
-    if (Math.abs(n.t - t) <= JANELA) { alvo = n; break; }
+    if (Math.abs(n.t - t) <= JBATERIA) { alvo = n; break; }
   }
-  if (!alvo) { J.banda.errou('bateria'); quebrarCombo(); return; }
+  if (!alvo) {   // batida a mais: no Fácil e no Médio não custa nada (batucar é gostoso)
+    if (J.dif === 'dificil') { J.banda.errou('bateria'); quebrarCombo(); }
+    return;
+  }
   acertar(alvo, Math.abs(alvo.t - t));
 }
 const modoBateria = () => J && pesosInstr(tempo()).w.bateria > 0.5;
 
 // ---------- caixinhas do sabre ----------
 const COR_SABRE = ['#ff4d5e', '#3aa0ff'], ESC_SABRE = ['#a3182a', '#1452a0'];
-const SETA = { cima: -Math.PI / 2, baixo: Math.PI / 2, esq: Math.PI, dir: 0 };
-// grade de 4 colunas x 3 alturas (como no Beat Saber); caixinhas menores
-const TAM_SABRE = () => Math.min(W * 0.17, H * 0.095);
-const posSabre = (col, row) => ({ x: W * (0.17 + 0.22 * col), y: H * (0.74 - 0.115 * row), s: TAM_SABRE() });
-const alvoSabre = (lado, n) => n && n.col != null ? posSabre(n.col, n.row) : posSabre(lado ? 3 : 0, 0);
 // posição de uma nota voadora: sobe de baixo, faz uma parábola e tem o ponto mais alto na hora da nota
 const GLIFO = n => (n.id % 3 === 2 ? '♫' : '♪');
 function voo(n, t) {
@@ -928,14 +951,19 @@ function voo(n, t) {
   const dt = t - n.t;
   return { x: xa + vx * dt, y: ya + 0.5 * gr * dt * dt, s: Math.min(W * 0.24, H * 0.13), rot: dt * 2.4 * (n.lado ? 1 : -1), dt };
 }
-function notaVoadora(x, y, s, rot, lado, glifo, alfa, cinza) {
-  g.save(); g.translate(x, y); g.rotate(rot); g.globalAlpha = alfa;
-  const cor = cinza ? '#8a8a96' : COR_SABRE[lado];
-  g.shadowColor = cor; g.shadowBlur = cinza ? 0 : s * 0.35;
-  g.font = `900 ${Math.round(s)}px ${FONTE}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.lineWidth = s * 0.09; g.strokeStyle = '#fff'; g.strokeText(glifo, 0, 0);
-  g.fillStyle = cor; g.fillText(glifo, 0, 0);
-  g.restore();
+function notaVoadora(x, y, s, rot, lado, glifo, alfa, cinza, semBrilho) {
+  const chave = `v|${lado}|${glifo}|${cinza ? 1 : 0}|${semBrilho ? 1 : 0}`, R0 = 120;
+  let sp = SPR.get(chave);
+  if (!sp) {
+    sp = document.createElement('canvas'); sp.width = sp.height = R0 * 2 * DPR;
+    const c = sp.getContext('2d'); c.scale(DPR, DPR); c.translate(R0, R0);
+    const cor = cinza ? '#8a909c' : COR_SABRE[lado];
+    if (!cinza && !semBrilho) { const b = c.createRadialGradient(0, 0, 10, 0, 0, R0 * 0.95); b.addColorStop(0, cor + 'aa'); b.addColorStop(1, cor + '00'); c.fillStyle = b; c.fillRect(-R0, -R0, R0 * 2, R0 * 2); }
+    c.font = `900 ${R0}px ${FONTE}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+    c.lineWidth = R0 * 0.13; c.strokeStyle = '#fff'; c.strokeText(glifo, 0, 0); c.fillStyle = cor; c.fillText(glifo, 0, 0);
+    SPR.set(chave, sp);
+  }
+  g.save(); g.translate(x, y); g.rotate(rot); g.globalAlpha = Math.max(0, alfa); g.drawImage(sp, -s, -s, s * 2, s * 2); g.restore();
 }
 function desenharSabre(t, janela, peso, agora) {
   // rastro dos dedos (a "lâmina")
@@ -944,9 +972,9 @@ function desenharSabre(t, janela, peso, agora) {
     gp.rastro = pts;
     if (pts.length < 2) continue;
     g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
-    g.shadowColor = COR_SABRE[gp.lado || 0]; g.shadowBlur = 16;
     for (let i = 1; i < pts.length; i++) {
       const k = 1 - (agora - pts[i].ts) / 160;
+      g.beginPath(); g.moveTo(pts[i - 1].x, pts[i - 1].y); g.lineTo(pts[i].x, pts[i].y); g.strokeStyle = COR_SABRE[gp.lado || 0] + '55'; g.lineWidth = 6 + 18 * k; g.stroke();
       g.strokeStyle = `rgba(255,255,255,${0.9 * k})`; g.lineWidth = 2 + 8 * k;
       g.beginPath(); g.moveTo(pts[i - 1].x, pts[i - 1].y); g.lineTo(pts[i].x, pts[i].y); g.stroke();
     }
@@ -970,7 +998,7 @@ function efeitoSabre(e, agora) {
     g.save(); g.translate(e.x + nx * sep * lado, e.y + ny * sep * lado + queda); g.rotate(e.ang + lado * k * 2.5);
     g.beginPath(); g.rect(-s, lado < 0 ? -s : 0, s * 2, s); g.clip();
     g.rotate(-e.ang);
-    notaVoadora(0, 0, s, 0, e.lado, e.glifo, 1 - k, false);
+    notaVoadora(0, 0, s, 0, e.lado, e.glifo, 1 - k, false, true);
     g.restore();
   }
   // respingo de cor
@@ -980,96 +1008,63 @@ function efeitoSabre(e, agora) {
   }
 }
 
-// a bateria: 4 peças (bumbo, caixa, chimbal, prato) no lugar dos alvos
-function desenharBateria(G, rAlvo) {
-  for (let tr = 0; tr < 4; tr++) {
-    const p = ponto(G, tr, 0), ap = J.apertado[tr], prato = tr === 3, chimbal = tr === 2;
-    const r = rAlvo * (tr === 0 ? 1.12 : 1);
-    g.save(); g.translate(p.x, p.y);
-    if (!prato && !chimbal) {   // casco do tambor
-      const cg = g.createLinearGradient(-r, 0, r, 0);
-      cg.addColorStop(0, ESCURAS[tr]); cg.addColorStop(0.45, CORES[tr]); cg.addColorStop(1, ESCURAS[tr]);
-      g.fillStyle = cg; g.fillRect(-r, 0, r * 2, r * 0.55);
-      g.beginPath(); g.ellipse(0, r * 0.55, r, r * 0.58 * 0.6, 0, 0, Math.PI); g.fill();
-    }
-    g.scale(1, prato || chimbal ? 0.42 : 0.58);
-    if (prato || chimbal) {   // pratos dourados
-      const pg = g.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.1);
-      pg.addColorStop(0, ap ? '#fff6c8' : '#ffe58a'); pg.addColorStop(0.7, '#d9a520'); pg.addColorStop(1, '#8a6410');
-      g.fillStyle = pg; g.beginPath(); g.arc(0, 0, r * 1.05, 0, 7); g.fill();
-      g.strokeStyle = 'rgba(120,80,10,.45)'; g.lineWidth = 1.5;
-      for (const k of [0.35, 0.6, 0.85]) { g.beginPath(); g.arc(0, 0, r * k, 0, 7); g.stroke(); }
-      g.fillStyle = '#5a4108'; g.beginPath(); g.arc(0, 0, r * 0.12, 0, 7); g.fill();
-    } else {   // pele do tambor com aro de metal
-      g.fillStyle = '#c9ced8'; g.beginPath(); g.arc(0, 0, r * 1.04, 0, 7); g.fill();
-      g.fillStyle = ap ? CORES[tr] : '#f4eee2'; g.beginPath(); g.arc(0, 0, r * 0.9, 0, 7); g.fill();
-      g.strokeStyle = CORES[tr]; g.lineWidth = 4; g.beginPath(); g.arc(0, 0, r * 0.62, 0, 7); g.stroke();
-    }
-    g.restore();
-  }
-}
 // o teclado: 4 teclas brancas com teclas pretas entre elas
 function desenharTeclado(G, rAlvo, zBaixo) {
   for (let tr = 0; tr < 4; tr++) {
     const a = ponto(G, tr - 0.47, 0.05), b = ponto(G, tr + 0.47, 0.05), c = ponto(G, tr + 0.47, zBaixo), d = ponto(G, tr - 0.47, zBaixo);
     const ap = J.apertado[tr] || J.segurando[tr];
     const lg = g.createLinearGradient(0, a.y, 0, c.y);
-    lg.addColorStop(0, ap ? CORES[tr] : '#ffffff'); lg.addColorStop(1, ap ? ESCURAS[tr] : '#d9d4e8');
+    lg.addColorStop(0, ap ? CORES[tr] : '#ffffff'); lg.addColorStop(1, ap ? ESCURAS[tr] : '#cfd9e6');
     g.fillStyle = lg; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.lineTo(d.x, d.y); g.closePath(); g.fill();
     g.fillStyle = CORES[tr]; g.fillRect(a.x, a.y - 3, b.x - a.x, 6);   // risquinho colorido na beira da tecla
+  }
+  for (let tr = 0; tr < 4; tr++) {   // onde a nota tem que encaixar
+    const p = ponto(G, tr, 0), w = rAlvo * 1.9, h = rAlvo * 0.86, ap = J.apertado[tr] || J.segurando[tr];
+    g.fillStyle = ap ? '#ffffff' : CORES[tr] + '40'; g.strokeStyle = ap ? '#ffffff' : CORES[tr]; g.lineWidth = 4; g.beginPath(); g.roundRect(p.x - w / 2, p.y - h / 2, w, h, h * 0.35); g.fill(); g.stroke();
   }
   for (let i = 1; i < 4; i++) {   // teclas pretas
     if (i === 2) continue;
     const a = ponto(G, i - 0.5 - 0.14, 0.05), b = ponto(G, i - 0.5 + 0.14, 0.05), c = ponto(G, i - 0.5 + 0.14, -0.06), d = ponto(G, i - 0.5 - 0.14, -0.06);
-    g.fillStyle = '#16122a'; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.lineTo(d.x, d.y); g.closePath(); g.fill();
+    g.fillStyle = '#141c2c'; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.lineTo(d.x, d.y); g.closePath(); g.fill();
   }
 }
 function joia(x, y, r, tr, tipo, agora = 0, instr = 'guitarra') {
   if (r < 0.5) return;
-  if (instr === 'bateria' && tipo !== 'erro') {   // nota de bateria: um tamborzinho (ou prato)
-    g.save(); g.translate(x, y); g.scale(1, 0.5);
-    if (tr >= 2) {
-      const pg = g.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
-      pg.addColorStop(0, '#fff6c8'); pg.addColorStop(1, '#c9921a');
-      g.fillStyle = pg; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill();
-      g.strokeStyle = CORES[tr]; g.lineWidth = Math.max(2, r * 0.2); g.stroke();
-    } else {
-      g.fillStyle = ESCURAS[tr]; g.beginPath(); g.arc(0, r * 0.35, r, 0, 7); g.fill();
-      g.fillStyle = '#f4eee2'; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill();
-      g.strokeStyle = CORES[tr]; g.lineWidth = Math.max(2, r * 0.28); g.stroke();
-    }
-    if (tipo === 'estrela') { g.fillStyle = '#8fe6ff'; g.beginPath(); g.arc(0, 0, r * 0.3, 0, 7); g.fill(); }
-    g.restore(); return;
+  const chave = `${tr}|${tipo}|${instr === 'teclado' ? 't' : 'g'}`, R0 = 40;
+  let sp = SPR.get(chave);
+  if (!sp) {
+    sp = document.createElement('canvas'); sp.width = sp.height = R0 * 4 * DPR;
+    const c = sp.getContext('2d'); c.scale(DPR, DPR); c.translate(R0 * 2, R0 * 2);
+    moldeNota(c, R0, tr, tipo, instr === 'teclado'); SPR.set(chave, sp);
   }
-  if (instr === 'teclado' && tipo !== 'erro') {   // nota de teclado: uma barrinha
-    g.save(); g.translate(x, y);
-    const w = r * 1.9, h = r * 0.75;
-    g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.roundRect(-w / 2, -h / 2 + 3, w, h, h * 0.4); g.fill();
-    const lg = g.createLinearGradient(0, -h / 2, 0, h / 2);
-    lg.addColorStop(0, tipo === 'estrela' ? '#e8fbff' : '#ffffff'); lg.addColorStop(1, CORES[tr]);
-    g.fillStyle = lg; g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, h * 0.4); g.fill();
-    g.strokeStyle = ESCURAS[tr]; g.lineWidth = Math.max(1.5, r * 0.12); g.stroke();
-    g.restore(); return;
+  const k = r / R0; g.drawImage(sp, x - R0 * 2 * k, y - R0 * 2 * k, R0 * 4 * k, R0 * 4 * k);
+  if (tipo === 'estrela' && r > 9) {   // faíscas girando em volta
+    g.save(); g.translate(x, y); g.scale(1, 0.6); g.rotate(agora / 400); g.fillStyle = '#ffffff';
+    for (let i = 0; i < 4; i++) { g.rotate(Math.PI / 2); g.beginPath(); g.moveTo(0, -r * 1.45); g.lineTo(r * 0.12, -r * 1.1); g.lineTo(-r * 0.12, -r * 1.1); g.closePath(); g.fill(); }
+    g.restore();
   }
-  g.save(); g.translate(x, y); g.scale(1, 0.6);
+}
+function moldeNota(c, r, tr, tipo, tecla) {
   const erro = tipo === 'erro', estrela = tipo === 'estrela';
-  const cor = erro ? '#6b6b78' : CORES[tr], esc2 = erro ? '#3a3a44' : ESCURAS[tr];
-  g.fillStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.arc(0, r * 0.32, r * 1.02, 0, 7); g.fill();
-  g.fillStyle = esc2; g.beginPath(); g.arc(0, r * 0.16, r, 0, 7); g.fill();       // lateral da joia
-  const rg = g.createRadialGradient(-r * 0.3, -r * 0.4, r * 0.1, 0, 0, r);
-  if (estrela) { rg.addColorStop(0, '#ffffff'); rg.addColorStop(0.6, '#d9f8ff'); rg.addColorStop(1, '#8fe6ff'); }
-  else { rg.addColorStop(0, '#ffffff'); rg.addColorStop(0.25, cor); rg.addColorStop(1, esc2); }
-  g.fillStyle = rg; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill();
-  g.lineWidth = Math.max(1, r * 0.1); g.strokeStyle = estrela ? cor : 'rgba(255,255,255,.55)'; g.beginPath(); g.arc(0, 0, r * 0.93, 0, 7); g.stroke();
-  // miolo
-  g.fillStyle = erro ? '#555' : estrela ? cor : '#fff';
-  g.beginPath(); g.arc(0, 0, r * 0.3, 0, 7); g.fill();
-  g.fillStyle = 'rgba(255,255,255,.75)'; g.beginPath(); g.ellipse(-r * 0.32, -r * 0.42, r * 0.3, r * 0.14, -0.35, 0, 7); g.fill();
-  if (estrela) { // brilho girando
-    g.rotate(agora / 400); g.fillStyle = 'rgba(255,255,255,.9)';
-    for (let i = 0; i < 4; i++) { g.rotate(Math.PI / 2); g.beginPath(); g.moveTo(0, -r * 1.35); g.lineTo(r * 0.09, -r * 1.05); g.lineTo(-r * 0.09, -r * 1.05); g.closePath(); g.fill(); }
+  const cor = erro ? '#7a808c' : CORES[tr], esc2 = erro ? '#434954' : ESCURAS[tr];
+  if (!erro) { const b = c.createRadialGradient(0, 0, r * 0.6, 0, 0, r * 1.75); b.addColorStop(0, (estrela ? '#bff6ff' : cor) + '88'); b.addColorStop(1, cor + '00'); c.save(); c.scale(1, 0.62); c.fillStyle = b; c.beginPath(); c.arc(0, 0, r * 1.8, 0, 7); c.fill(); c.restore(); }
+  if (tecla) {   // teclado e sanfona: uma tecla arredondada
+    const w = r * 2, h = r * 0.86;
+    c.fillStyle = 'rgba(0,0,0,.4)'; c.beginPath(); c.roundRect(-w / 2, -h / 2 + 7, w, h, h * 0.35); c.fill();
+    c.fillStyle = esc2; c.beginPath(); c.roundRect(-w / 2, -h / 2 + 4, w, h, h * 0.35); c.fill();
+    const l = c.createLinearGradient(0, -h / 2, 0, h / 2); l.addColorStop(0, erro ? '#a9afb9' : '#ffffff'); l.addColorStop(0.5, estrela ? '#d9f8ff' : cor); l.addColorStop(1, estrela ? '#8fe6ff' : cor);
+    c.fillStyle = l; c.beginPath(); c.roundRect(-w / 2, -h / 2, w, h, h * 0.35); c.fill();
+    c.strokeStyle = estrela ? cor : 'rgba(255,255,255,.75)'; c.lineWidth = 3; c.stroke(); return;
   }
-  g.restore();
+  c.save(); c.scale(1, 0.6);   // guitarra: palheta redonda com relevo
+  c.fillStyle = 'rgba(0,0,0,.42)'; c.beginPath(); c.arc(0, r * 0.36, r * 1.04, 0, 7); c.fill();
+  c.fillStyle = esc2; c.beginPath(); c.arc(0, r * 0.18, r, 0, 7); c.fill();
+  c.fillStyle = '#ffffff'; c.beginPath(); c.arc(0, 0, r, 0, 7); c.fill();
+  const l = c.createLinearGradient(0, -r, 0, r); l.addColorStop(0, estrela ? '#ffffff' : cor); l.addColorStop(1, estrela ? '#8fe6ff' : esc2);
+  c.fillStyle = l; c.beginPath(); c.arc(0, 0, r * 0.84, 0, 7); c.fill();
+  c.fillStyle = erro ? '#5a606b' : estrela ? cor : '#ffffff'; c.beginPath(); c.arc(0, 0, r * 0.36, 0, 7); c.fill();
+  c.fillStyle = 'rgba(255,255,255,.55)'; c.beginPath(); c.ellipse(0, -r * 0.6, r * 0.45, r * 0.13, 0, 0, 7); c.fill();
+  c.restore();
 }
 
 // fundo do menu: palco com notinhas descendo devagar
@@ -1094,7 +1089,7 @@ function comecarFesta(animo) {
   for (let i = 0; i < 90 * animo + 20; i++) FESTA.confete.push({ x: Math.random() * W, y: -Math.random() * H * 0.8, v: 60 + Math.random() * 120, a: Math.random() * 7, va: (Math.random() - .5) * 8, c: cores[i % 6], w: 5 + Math.random() * 5 });
 }
 function desenharFesta(dt, t) {
-  fundo(t, false, FESTA.animo);
+  fundo(t, false, FESTA.animo, J.m.id, Math.min(H * 0.4, 330) - 6);
   const k = (performance.now() - FESTA.ini) / 1000;
   // fogos de artifício
   if (FESTA.animo >= 0.6 && Math.random() < dt * 2.2 * FESTA.animo) {
@@ -1122,7 +1117,7 @@ function desenharFesta(dt, t) {
     g.translate(cx, pe - pulo + (1 - entra) * S * 2); g.rotate(Math.sin(f * Math.PI * 2) * 0.08 * an);
     const pern = S * 0.42, tronco = S * 0.42, larg = S * 0.5, topo = -pern - tronco;
     const abre = an > 0.3 ? Math.sin(f * Math.PI) * S * 0.08 : 0;
-    g.lineCap = 'round'; g.lineWidth = S * 0.13; g.strokeStyle = '#2b1d5c';
+    g.lineCap = 'round'; g.lineWidth = S * 0.13; g.strokeStyle = '#22345a';
     g.beginPath(); g.moveTo(-larg * 0.22, -pern); g.lineTo(-larg * 0.34 - abre, -S * 0.04); g.stroke();
     g.beginPath(); g.moveTo(larg * 0.22, -pern); g.lineTo(larg * 0.34 + abre, -S * 0.04); g.stroke();
     g.fillStyle = '#fff';
@@ -1180,7 +1175,7 @@ document.addEventListener('dblclick', e => e.preventDefault());
 const dedos = new Map();
 const golpes = new Map();   // dedos fazendo o movimento de corte (sabre)
 cv.addEventListener('pointerdown', e => {
-  if (fase !== 'jogo') return;
+  if (fase !== 'jogo' || pausado) return;
   e.preventDefault();
   if (modoBateria()) {
     const r = cv.getBoundingClientRect(), p = pecaNoPonto(e.clientX - r.left, e.clientY - r.top);
@@ -1227,6 +1222,7 @@ cv.addEventListener('pointermove', e => {
 });
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
+  if (fase === 'jogo' && pausado) { if ((k === 'escape' || k === 'enter') && !$('telaPausa').hidden) { e.preventDefault(); continuar(); } return; }
   if (fase === 'jogo') {
     if (TECLAS_KIT[e.key === ' ' ? ' ' : k] && modoBateria()) {
       e.preventDefault(); if (e.repeat) return;
@@ -1285,7 +1281,8 @@ function desenharFim() {
   const pct = J.acertos / J.notas.length, est = estrelasDe(pct);
   $('fimEstrelas').innerHTML = [1, 2, 3, 4, 5].map(i => `<span class="${i <= est ? '' : 'apagada'}">⭐</span>`).join('');
   $('fimMeu').innerHTML = `<div class="grandao"><b>${Math.round(J.pontos).toLocaleString('pt-BR')}</b>pontos${J.novoRecorde ? ' · 🏆 recorde!' : ''}</div>
-    <div><b>${Math.round(pct * 100)}%</b>acertos</div><div><b>${J.maxCombo}</b>maior combo</div>`;
+    <div><b>${Math.round(pct * 100)}%</b>acertos</div><div><b>${J.maxCombo}</b>maior combo</div>
+    <div class="detalhe">${[['perf', J.perfeitos, 'perfeitos'], ['otimo', J.otimos, 'ótimos'], ['bom', J.bons, 'bons'], ['erro', J.notas.length - J.acertos, 'perdidas']].map(([c, n, r]) => `<span class="${c}"><b>${n}</b>${r}</span>`).join('')}</div>`;
   const frases = ['Melhor voltar pro chuveiro 🚿', 'Dá pra melhorar! 😅', 'Mandou bem! 🎸', 'Que show! 🤘', 'LENDA DO ROCK! 🔥'];
   if (!J.online) {
     $('fimTitulo').textContent = frases[est - 1];
@@ -1326,7 +1323,7 @@ async function prepararMusica(id) {
 async function comecarSolo() {
   M.code = null;
   if (!(await prepararMusica(escolha.musica))) return;
-  novaPartida({ musica: escolha.musica, dif: escolha.dif, inicioPerf: performance.now() + 1500, online: false, instr: escolha.instr });
+  novaPartida({ musica: escolha.musica, dif: escolha.dif, inicioPerf: performance.now() + 2600, online: false, instr: escolha.instr });
 }
 
 // ======================= salas =======================
@@ -1400,7 +1397,7 @@ function desenharSala() {
   const lista = Object.entries(M.players).filter(([, p]) => p.online);
   $('listaJog').innerHTML = lista.map(([id, p]) => `<div class="jog"><div class="av">${bonecoSVG(p.look, 44) || '🙂'}</div>${esc(p.name)}<small>${DIFS[p.dif] ? DIFS[p.dif].emoji + ' ' + DIFS[p.dif].nome : ''}${id === (M.meta && M.meta.host) ? '<br>👑 anfitrião' : ''}</small></div>`).join('')
     + (lista.length < 2 ? '<p class="peq">Mande o convite pra alguém entrar 👆</p>' : '');
-  const musica = (M.meta && M.meta.musica) || 'laje';
+  const musica = (M.meta && M.meta.musica) || 'casquinha';
   const conheco = MUSICAS.some(x => x.id === musica);
   if (conheco && !carregada(musicaPorId(musica))) carregar(audio(), musicaPorId(musica)).catch(() => {});   // já vai baixando
   $('quemEscolhe').textContent = M.host ? '(você escolhe)' : '(quem criou escolhe)';
@@ -1418,7 +1415,7 @@ async function comecarOnline() {
   const ids = Object.entries(M.players).filter(([, p]) => p.online).map(([id]) => id);
   if (ids.length < 1) return;
   await rede.limparPartida(M.code).catch(() => {});
-  await rede.atualizarMeta(M.code, { status: 'playing', rodada: (M.meta.rodada || 0) + 1, musica: M.meta.musica || 'laje', instr: M.meta.instr || escolha.instr, inicio: rede.agora() + 4000, ids });
+  await rede.atualizarMeta(M.code, { status: 'playing', rodada: (M.meta.rodada || 0) + 1, musica: M.meta.musica || 'casquinha', instr: M.meta.instr || escolha.instr, inicio: rede.agora() + 4000, ids });
 }
 
 // XP vai pro mesmo nível do boneco (o perfil é um só pra todos os jogos)
@@ -1537,7 +1534,11 @@ $('btnDeNovo').onclick = () => {
 $('btnOutra').onclick = () => { if (M.code) { fase = 'sala'; mostrar('telaSala'); desenharSala(); } else { fase = 'inicio'; telaSolo(); } };
 const sairPartida = () => { if (J && J.banda) J.banda.parar(); if (M.code) sairSala(); else { J = null; fase = 'inicio'; mostrar('telaInicio'); } };
 let sairArmado = 0;
+$('btnContinuar').onclick = () => continuar();
+$('btnRecomecar').onclick = () => { $('telaPausa').hidden = true; if (J) J.banda.parar(); comecarSolo(); };
+$('btnPausaSair').onclick = () => { $('telaPausa').hidden = true; pausado = false; sairPartida(); audio(); };
 $('btnSairJogo').onclick = () => {
+  if (J && !J.online) { pausar(); return; }
   if (Date.now() - sairArmado > 2500) { sairArmado = Date.now(); toast('Toque de novo pra sair'); return; }
   sairPartida();
 };
@@ -1597,4 +1598,4 @@ async function iniciar() {
 iniciar();
 
 // pra testes automáticos
-window.__ph = { get J() { return J; }, M, pressionar, soltar, tempo, soltarEnergia, comecarSolo, escolha };
+window.__ph = { get J() { return J; }, get ac() { return ac; }, get pausado() { return pausado; }, pausar, continuar, baterPeca, cortar, novaPartida, prepararMusica, M, pressionar, soltar, tempo, soltarEnergia, comecarSolo, escolha };

@@ -48,36 +48,33 @@
   pela tela "🔒 Músicas extras → Enviar músicas".
 - `public/musicas/` fica fora do git (só pra testes/prévia local).
 
-## Músicas do Suno (faixas separadas)
+## Músicas do Suno (faixas separadas) — refeito em 24/dez/2026
 
-- (nov/2026) As 4 músicas sintetizadas estão ESCONDIDAS (`m.oculta`) e a BATERIA está desligada em tudo
-  (`INSTRUMENTOS.bateria.oculto`) até refinarmos. A troca de instrumento usa guitarra, teclado (piano) e sabre.
-- Teclado nas músicas do Suno: notas tiradas da faixa de piano (Spleeter 5 stems, rodado aqui num Python 3.10 em
-  /home/claude/venv310; modelo baixado do GitHub do Spleeter). Só tem parte de teclado onde a música tem piano de verdade
-  (Blues, Drácula no comecinho, Pipoca e Jeff); nas outras, parte de teclado vira guitarra.
-- Músicas que vieram só com a mistura (Pipoca Atômica, Jeff): guitarra = "other" do Spleeter, piano = "piano";
-  `mapa.faixas` lista os áudios de cada música (o jogo baixa só esses).
+- São do Lucas (Suno Pro dele), por isso podem ficar no repositório público. As 4 sintetizadas estão escondidas (`m.oculta`).
+- Ficam em `public/faixas/<pasta>/`: `fundo.mp3` (estéreo), instrumentos em MONO (`guitarra`, `bateria`, às vezes `teclado`;
+  fundo = mistura − instrumentos), `previa.mp3` (14 s, toca ao escolher) e `mapa.json`: `amostras` (tamanho exato, pra compensar
+  o silêncio que alguns iPhones deixam no começo do MP3), `batidas`, `fortes` (índice do "1" de cada compasso), `nomes`,
+  `teclas` (forró: a "guitarra" é a sanfona, com visual de teclas), `partes`, `notas[dif][guitarra|teclado|bateria|sabre]`.
+- Mudou mapa ou áudio? Suba `VERSAO` em musica.js. Mudou musica.js/cenario.js? Suba o `?v=` em TODOS os imports iguais
+  (index.html, jogo.js, extras.js), senão o módulo carrega duas vezes.
 
-- Ficam em `public/faixas/<pasta>/`: `fundo.mp3` (música sem guitarra e sem bateria), `guitarra.mp3`, `bateria.mp3`
-  e `mapa.json` (v2: `batidas`, `partes` [{t, instr}], `notas[dif][guitarra|bateria|sabre]`). A lista fica em `SUNO` (musica.js).
-- São do Lucas (feitas no Suno Pro dele), por isso podem ficar no repositório público.
-- Como fazer uma nova: no Suno, separar as faixas (12 partes), baixar a música + a faixa do instrumento principal
-  (guitarra; no forró a sanfona veio em "brass") + bateria (cada arquivo gasta 1 download do mês: pergunte antes).
-  O computador do Claude não alcança os servidores do Suno: o navegador do app do Lucas baixa na pasta Downloads
-  e o Claude pega de lá. Depois `tools/gerar_mapas_suno.py <id>` (precisa de librosa) gera mapa + áudios; as
-  `partes` (que instrumento em cada trecho) são escolhidas à mão no SONGS do script.
-- Guitarra (`tools/guit.py`, método do Lucas): só tem nota onde a faixa está soando; UMA nota por palhetada de verdade
-  (subida rápida de energia nos agudos, `palhetadas()`), nada de nota extra em vibrato/bend; som sustentado (>0,42 s) = nota longa; mesma nota = mesma trilha, subiu = direita,
-  desceu = esquerda; acorde de verdade (vários sons juntos) = 2 notas com a mesma forma enquanto o acorde se repete.
-  O Difícil sai do som; Médio e Fácil são simplificações dele (palhetada rápida na mesma nota vira nota longa).
-  O forró usa a sanfona da mistura (música − bateria, sem graves), porque a faixa "brass" só tinha parte dela.
-- Sabre (agora estilo Fruit Ninja): notas musicais (♪ ♫) são arremessadas de baixo e fazem uma parábola; o ponto mais
-  alto é a hora da nota (`voo()`). Vermelhas na metade esquerda (polegar esquerdo), azuis na direita. Qualquer direção
-  de corte vale, um risco pode cortar várias; deixar cair não quebra combo (é pra ser catártico). `col`/`row` do mapa
-  = onde fica o ponto mais alto; `dir` do mapa não é mais usado. No PC: A S D F (vermelhas), J K L Ç (azuis).
-- No jogo: `BandaFaixas` toca as 3 faixas juntas; errar abaixa a faixa do seu instrumento até acertar de novo.
-- Bateria (em todas as músicas): uma bateria de verdade desenhada (`geoKit`): 2 pratos elevados, caixa, tom 1, tom 2
-  e bumbo (com metade das notas que o detector acha: o Lucas achou difícil demais). As notas caem em trilhas até a peça (o bumbo é uma barra roxa atravessando a tela) e a peça acende na hora. Toque na peça (faixa de baixo = bumbo); no PC: S D F J K + espaço (bumbo).
-  Energia no PC também com E. `chimbal` do mapa = prato da esquerda; `prato` = prato da direita.
-- Zoom do navegador bloqueado (pinça e toque duplo) pra não atrapalhar os gestos.
-- O Sabre só existe nessas músicas e só aparece com "Trocar de instrumento" ligado.
+### Como os mapas são feitos (`tools/mapas/`, Python 3.10: madmom, basic-pitch, librosa, Spleeter 5 stems)
+- `tempo.py` batidas, compassos e acordes; `ataques.py` instante de cada ataque; `notas.py` transcreve as notas; `gera.py` monta tudo
+  (`--audio` refaz os mp3); `mede.py` compara o mapa com os ataques reais; `ver.py` desenha pra conferir. Os WAV de trabalho não estão no git.
+- Blues é 6/8 e Chikorita é em TERCINAS: usar grade 4/4 com semicolcheia era o motivo de parecerem aleatórias.
+- Regras do Lucas: nota só onde o instrumento soa; não mais toques do que palhetadas; som contínuo = segurar; mudou o tom = muda de
+  trilha (subiu = direita); acorde com gosto = 2 notas; Difícil primeiro, Médio e Fácil são simplificações. Forró: pegar pesado.
+- Chikorita: 2:46–3:07 guitarra, 3:07–3:48 sabre (pedido dele).
+- Bateria: bumbo/caixa/prato/tom/chimbal separados por faixa de frequência, limpos pelo padrão que se repete. Fácil = só bumbo e caixa,
+  um por vez. Batida a mais só quebra combo no Difícil. O Lucas achou a versão antiga difícil demais: não aumente sem ele pedir.
+- Teclado: Blues, Chikorita (sintetizador) e Drácula (órgão). Pipoca e Jeff não têm teclado audível: não invente.
+
+### No jogo
+- `cenario.js`: um cenário por música (parte parada em cache + parte viva na batida); também gera as capinhas. Sem roxo.
+- O relógio da partida (`relogio()`/`tempo()`) segue o áudio, não o relógio do celular. Na sala, quem fica pra trás é reposicionado.
+- Só uma música decodificada na memória por vez (cada uma ocupa muito; celular travava).
+- Pausa só no modo sozinho (automática ao sair da aba). Na sala não pausa.
+- Notas e notas voadoras são desenhos prontos (`SPR`): evite `shadowBlur`, é pesado no celular.
+- Sabre estilo Fruit Ninja: vermelhas à esquerda, azuis à direita, qualquer direção, deixar cair não quebra combo.
+- Bateria (`geoKit`): bolinhas caem até a peça, o bumbo é uma barra laranja. No PC: S D F J K + espaço; energia com E.
+- Zoom do navegador bloqueado. Sabre, teclado e bateria só aparecem com "Trocar de instrumento" ligado.

@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#1b0f3d">
+<meta name="theme-color" content="#0b1830">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Palhetada</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&family=Righteous&display=swap">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <div id="palco">
@@ -75,15 +75,20 @@
   <section id="telaComo" class="tela" hidden>
     <div class="caixa">
       <h2>Como jogar</h2>
-      <p>As notas descem pelas <b>4 trilhas</b>. Toque na trilha certa quando a nota passar pelo <b>círculo</b> lá embaixo. Pode tocar em qualquer altura da tela, o que vale é a coluna.</p>
-      <p>Acertou, a guitarra toca. Errou, ela engasga 😬</p>
-      <p><b>Nota com rabo</b>: segure o dedo até o rabo acabar.</p>
-      <p><b>Trocar de instrumento</b> (opção antes de começar): em algumas partes da música a guitarra dá lugar à <b>bateria</b> 🥁 ou ao <b>teclado</b> 🎹. As 4 trilhas continuam as mesmas, só muda o som e o visual.</p>
-      <p><b>Sequência rápida?</b> Arraste o dedo de uma trilha pra outra, como num piano: cada trilha que o dedo cruza toca a nota dela.</p>
-      <p><b>Combo</b>: a cada 10 acertos seguidos os pontos multiplicam (até x4). Tocar sem nota quebra o combo.</p>
-      <p>Notas ⭐ <b>brilhantes</b>: acerte todas da frase pra encher a <b>energia</b>. Com meia barra, aperte <b>⚡ SOLTA O SOM</b> e ganhe pontos em dobro.</p>
-      <p>Na sala, todo mundo toca a mesma música junto, cada um na dificuldade que quiser. Ganha quem fizer mais pontos.</p>
-      <p class="peq">No computador: teclas D F J K (ou as setas), espaço solta a energia, Esc sai, Enter confirma.<br>Com fone bluetooth, ajuste em ⏱️ Atraso.</p>
+      <div class="regras">
+        <p><i>🎯</i><span><b>Toque na hora.</b> As notas descem por 4 trilhas. Toque na trilha quando a nota chegar no círculo. Vale tocar em qualquer altura da tela.</span></p>
+        <p><i>✋</i><span><b>Nota com rabo:</b> segure o dedo até o rabo acabar. <b>Duas notas ligadas:</b> toque as duas juntas.</span></p>
+        <p><i>👉</i><span><b>Sequência rápida:</b> arraste o dedo de uma trilha pra outra, como num piano.</span></p>
+        <p><i>🔥</i><span><b>Combo:</b> a cada 10 acertos seguidos os pontos multiplicam, até x4. Tocar sem nota quebra o combo.</span></p>
+        <p><i>⚡</i><span><b>Energia:</b> acerte todas as notas brilhantes de uma frase. Com meia barra, aperte SOLTA O SOM e ganhe em dobro.</span></p>
+      </div>
+      <div class="rot2">TROCAR DE INSTRUMENTO (opcional)</div>
+      <div class="regras">
+        <p><i>🥁</i><span><b>Bateria:</b> bata na peça quando a bolinha encostar nela. Barra laranja é o bumbo: toque na parte de baixo.</span></p>
+        <p><i>🎹</i><span><b>Teclado:</b> igual à guitarra, com teclas.</span></p>
+        <p><i>⚔️</i><span><b>Sabre:</b> corte as notas voando, em qualquer direção.</span></p>
+      </div>
+      <p class="peq">No computador: D F J K tocam, espaço (ou E) solta a energia, Esc pausa. Na bateria: S D F J K e espaço no bumbo. No sabre: A S D F e J K L.<br>Com fone bluetooth, ajuste em ⏱️ Atraso.</p>
       <button id="btnComoOk" class="grande">Bora!</button>
     </div>
   </section>
@@ -140,6 +145,17 @@
     </div>
   </section>
 
+  <!-- PAUSA (só no modo sozinho) -->
+  <section id="telaPausa" class="tela" hidden>
+    <div class="caixa">
+      <h2>Pausa</h2>
+      <p id="pausaMusica" class="peq"></p>
+      <button id="btnContinuar" class="grande verde">▶ Continuar</button>
+      <button id="btnRecomecar" class="sec">🔁 Começar de novo</button>
+      <button id="btnPausaSair" class="link">Sair da música</button>
+    </div>
+  </section>
+
   <!-- FIM -->
   <section id="telaFim" class="tela" hidden>
     <div id="tcharan" aria-hidden="true">TCHARAN!</div>
@@ -157,6 +173,6 @@
 
   <div id="toast" hidden></div>
 </div>
-<script type="module" src="js/jogo.js"></script>
+<script type="module" src="js/jogo.js?v=3"></script>
 </body>
 </html>
